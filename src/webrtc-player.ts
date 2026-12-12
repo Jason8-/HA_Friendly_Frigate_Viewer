@@ -4,8 +4,24 @@ export interface WebRtcSession {
   pc: RTCPeerConnection;
   sessionId: string;
   localAudioTrack: MediaStreamTrack | null;
+  supportsTwoWayAudio: boolean;
   setTalkEnabled: (enabled: boolean) => Promise<boolean>;
   close: () => Promise<void>;
+}
+
+/**
+ * Inspect the remote SDP answer to see if the camera/go2rtc accepted
+ * incoming audio (`sendrecv` or `recvonly` in the audio media section).
+ */
+function sdpAnswerAcceptsAudio(sdp: string): boolean {
+  const sections = sdp.split(/\r?\nm=/);
+  const audioSection = sections.find((s) => s.startsWith('audio '));
+  if (!audioSection) return false;
+  // Rejected port 0 means no audio
+  if (/^audio\s+0\b/.test(audioSection)) return false;
+  // If remote explicitly marked sendonly or inactive, it will NOT receive our mic
+  if (/\r?\na=(sendonly|inactive)\b/.test(audioSection)) return false;
+  return /\r?\na=(sendrecv|recvonly)\b/.test(audioSection) || !/\r?\na=sendonly\b/.test(audioSection);
 }
 
 /**
@@ -19,12 +35,14 @@ export async function startWebRtcStream(
   entityId: string,
   videoEl: HTMLVideoElement,
   enableTwoWayAudio: boolean,
+  onTwoWayAudioSupport?: (supported: boolean) => void,
 ): Promise<WebRtcSession> {
   const pc = new RTCPeerConnection({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
   });
 
   let localAudioTrack: MediaStreamTrack | null = null;
+  let supportsTwoWayAudio = false;
 
   // Receive video + audio from camera
   pc.addTransceiver('video', { direction: 'recvonly' });
@@ -88,6 +106,8 @@ export async function startWebRtcStream(
           });
         }
       } else if (msg.type === 'answer' && msg.answer) {
+        supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.answer);
+        onTwoWayAudioSupport?.(supportsTwoWayAudio);
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.answer });
       } else if (msg.type === 'candidate' && msg.candidate) {
         await pc.addIceCandidate(msg.candidate);
@@ -158,6 +178,9 @@ export async function startWebRtcStream(
     },
     get localAudioTrack() {
       return localAudioTrack;
+    },
+    get supportsTwoWayAudio() {
+      return supportsTwoWayAudio;
     },
     setTalkEnabled,
     close,

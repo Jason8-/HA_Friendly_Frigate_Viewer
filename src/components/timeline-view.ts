@@ -159,6 +159,14 @@ export class FdcTimelineView extends LitElement {
     }
   `;
 
+  private _toLocalIsoDate(epochSec: number): string {
+    const d = new Date(epochSec * 1000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
   private _formatDayHeader(epochSec: number): string {
     const d = new Date(epochSec * 1000);
     const today = new Date();
@@ -236,6 +244,7 @@ export class FdcTimelineView extends LitElement {
         ${items.map((item) => {
           const dt = new Date(item.time * 1000);
           const dayLabel = this._formatDayHeader(item.time);
+          const dateIso = this._toLocalIsoDate(item.time);
           const hourStr = dt.toLocaleTimeString([], { hour: 'numeric' });
           const showHour = hourStr !== lastHour;
           lastHour = hourStr;
@@ -247,6 +256,7 @@ export class FdcTimelineView extends LitElement {
               <div
                 class="timeline-row slot-row ${isSelected ? 'selected' : ''}"
                 data-day=${dayLabel}
+                data-date-iso=${dateIso}
                 @click=${() => this._selectRecordingSlot(item.slot)}
               >
                 <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>
@@ -266,6 +276,7 @@ export class FdcTimelineView extends LitElement {
             <div
               class="timeline-row ${isSelected ? 'selected' : ''}"
               data-day=${dayLabel}
+              data-date-iso=${dateIso}
               @click=${() => this._selectEvent(ev)}
             >
               <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>

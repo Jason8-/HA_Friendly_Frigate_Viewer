@@ -20,4 +20,4 @@ jobs:
       - name: Upload HACS bundle asset
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/frigate-doorbell-card.js
+          files: dist/ha-friendly-frigate-viewer_doorbell-card.js

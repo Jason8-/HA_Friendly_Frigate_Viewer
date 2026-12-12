@@ -1455,7 +1455,9 @@ export class FrigateDoorbellCard extends LitElement {
         <div class="video-stage ${this._pseudoFullscreen ? 'pseudo-fullscreen' : ''}">
           <div
             class="video-zoom-layer"
-            style="transform: translate(${this._panX}px, ${this._panY}px) scale(${this._zoomScale});"
+            style=${this._zoomScale > 1.01 || this._panX !== 0 || this._panY !== 0
+              ? `transform: translate(${this._panX}px, ${this._panY}px) scale(${this._zoomScale}); will-change: transform;`
+              : ''}
             @pointerdown=${this._onVideoPointerDown}
             @pointermove=${this._onVideoPointerMove}
             @pointerup=${this._onVideoPointerUp}

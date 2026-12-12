@@ -10,6 +10,11 @@ export interface HomeAssistant {
     name: string;
     is_admin: boolean;
   };
+  auth?: {
+    data?: {
+      access_token?: string;
+    };
+  };
   callWS<T = unknown>(msg: Record<string, unknown>): Promise<T>;
   callService(
     domain: string,

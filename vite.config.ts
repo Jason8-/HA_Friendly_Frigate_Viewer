@@ -3,10 +3,10 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   build: {
     lib: {
-      entry: 'src/frigate-doorbell-card.ts',
-      name: 'FrigateDoorbellCard',
+      entry: 'src/ha-friendly-frigate-viewer_doorbell-card.ts',
+      name: 'HaFriendlyFrigateViewerDoorbellCard',
       formats: ['es'],
-      fileName: () => 'frigate-doorbell-card.js',
+      fileName: () => 'ha-friendly-frigate-viewer_doorbell-card.js',
     },
     outDir: 'dist',
     emptyOutDir: true,

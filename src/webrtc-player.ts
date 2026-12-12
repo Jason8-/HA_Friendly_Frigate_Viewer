@@ -40,6 +40,7 @@ export async function startWebRtcStream(
   go2rtcUrl?: string,
   streamName?: string,
   instanceId?: string | null,
+  go2rtcVerifiedTwoWay?: boolean,
 ): Promise<WebRtcSession> {
   const pc = new RTCPeerConnection({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -114,8 +115,10 @@ export async function startWebRtcStream(
           }
         } else if (msg.type === 'answer' && msg.answer) {
           answered = true;
-          supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.answer);
-          onTwoWayAudioSupport?.(supportsTwoWayAudio);
+          // HA's built-in RTSP restream is one-way; do not advertise two-way audio on fallback
+          supportsTwoWayAudio = false;
+          console.info('[ha-friendly-frigate-viewer] WebRTC connected via HA native fallback (one-way)');
+          onTwoWayAudioSupport?.(false);
           await pc.setRemoteDescription({ type: 'answer', sdp: msg.answer });
         } else if (msg.type === 'candidate' && msg.candidate) {
           await pc.addIceCandidate(msg.candidate);
@@ -136,7 +139,7 @@ export async function startWebRtcStream(
     resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
     wsUrls.push(resolved.toString());
   } else if (instanceId && streamName) {
-    for (const proxyRoute of ['go2rtc/ws/api/ws', 'webrtc/api/ws']) {
+    for (const proxyRoute of ['webrtc/api/ws', 'go2rtc/ws/ws', 'go2rtc/ws/api/ws']) {
       try {
         const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}`;
         const signed = await hass.callWS<{ path: string }>({
@@ -186,9 +189,15 @@ export async function startWebRtcStream(
       const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
       if (msg.type === 'webrtc/answer' && msg.value) {
         answered = true;
-        supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.value);
+        const sdpOk = sdpAnswerAcceptsAudio(msg.value);
+        supportsTwoWayAudio =
+          enableTwoWayAudio &&
+          sdpOk &&
+          (go2rtcVerifiedTwoWay !== undefined ? go2rtcVerifiedTwoWay : true);
         console.info(
-          '[ha-friendly-frigate-viewer] WebRTC connected via go2rtc proxy; twoWayAudio=',
+          '[ha-friendly-frigate-viewer] WebRTC connected via go2rtc proxy; stream=',
+          streamName,
+          'twoWayAudio=',
           supportsTwoWayAudio,
         );
         onTwoWayAudioSupport?.(supportsTwoWayAudio);

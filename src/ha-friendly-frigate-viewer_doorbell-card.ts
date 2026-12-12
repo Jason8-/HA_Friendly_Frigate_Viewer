@@ -610,74 +610,76 @@ export class FrigateDoorbellCard extends LitElement {
             : null}
         </div>
 
-        ${this._error ? html`<div class="banner-error">${this._error}</div>` : null}
+        <div class="history-pane">
+          ${this._error ? html`<div class="banner-error">${this._error}</div>` : null}
 
-        <div class="toolbar">
-          <button class="date-btn" @click=${() => (this._calendarOpen = true)}>
-            <ha-icon icon="mdi:calendar-today" style="--mdc-icon-size: 18px;"></ha-icon>
-            <span>${this._dateButtonLabel()}</span>
-          </button>
-
-          <div class="toolbar-icons">
-            <button
-              class="tool-btn ${this._showFilters ? 'active' : ''}"
-              title="Filter detections"
-              @click=${() => (this._showFilters = !this._showFilters)}
-            >
-              <ha-icon icon="mdi:filter-variant" style="--mdc-icon-size: 20px;"></ha-icon>
+          <div class="toolbar">
+            <button class="date-btn" @click=${() => (this._calendarOpen = true)}>
+              <ha-icon icon="mdi:calendar-today" style="--mdc-icon-size: 18px;"></ha-icon>
+              <span>${this._dateButtonLabel()}</span>
             </button>
 
-            <button
-              class="tool-btn"
-              title="Toggle timeline / list view"
-              @click=${() =>
-                (this._viewMode = this._viewMode === 'list' ? 'timeline' : 'list')}
-            >
-              <ha-icon
-                icon=${this._viewMode === 'list' ? 'mdi:timeline-text-outline' : 'mdi:view-list'}
-                style="--mdc-icon-size: 20px;"
-              ></ha-icon>
-            </button>
+            <div class="toolbar-icons">
+              <button
+                class="tool-btn ${this._showFilters ? 'active' : ''}"
+                title="Filter detections"
+                @click=${() => (this._showFilters = !this._showFilters)}
+              >
+                <ha-icon icon="mdi:filter-variant" style="--mdc-icon-size: 20px;"></ha-icon>
+              </button>
+
+              <button
+                class="tool-btn"
+                title="Toggle timeline / list view"
+                @click=${() =>
+                  (this._viewMode = this._viewMode === 'list' ? 'timeline' : 'list')}
+              >
+                <ha-icon
+                  icon=${this._viewMode === 'list' ? 'mdi:timeline-text-outline' : 'mdi:view-list'}
+                  style="--mdc-icon-size: 20px;"
+                ></ha-icon>
+              </button>
+            </div>
           </div>
-        </div>
 
-        ${this._showFilters
-          ? html`
-              <div class="filter-bar">
-                ${[null, 'person', 'vehicle', 'car', 'package', 'dog', 'cat'].map(
-                  (label) => html`
-                    <button
-                      class="filter-chip ${this._selectedLabel === label ? 'selected' : ''}"
-                      @click=${() => {
-                        this._selectedLabel = label;
-                        void this._loadEvents();
-                      }}
-                    >
-                      ${label ? label : 'All'}
-                    </button>
-                  `,
-                )}
-              </div>
-            `
-          : null}
+          ${this._showFilters
+            ? html`
+                <div class="filter-bar">
+                  ${[null, 'person', 'vehicle', 'car', 'package', 'dog', 'cat'].map(
+                    (label) => html`
+                      <button
+                        class="filter-chip ${this._selectedLabel === label ? 'selected' : ''}"
+                        @click=${() => {
+                          this._selectedLabel = label;
+                          void this._loadEvents();
+                        }}
+                      >
+                        ${label ? label : 'All'}
+                      </button>
+                    `,
+                  )}
+                </div>
+              `
+            : null}
 
-        <div class="feed-scroll">
-          ${this._viewMode === 'list'
-            ? this._renderGroupedList()
-            : html`
-                <hffv-timeline-view
-                  .hass=${this.hass}
-                  .instanceId=${this._instanceId ?? ''}
-                  .events=${this._events}
-                  .recordings=${this._recordings}
-                  .selectedEventId=${this._selectedEvent?.id ?? ''}
-                  .selectedRecordingStart=${this._selectedRecording?.startTime ?? 0}
-                  @event-selected=${(e: CustomEvent<{ event: FrigateEvent }>) =>
-                    void this._selectEvent(e.detail.event)}
-                  @recording-selected=${(e: CustomEvent<RecordingSlot>) =>
-                    void this._selectRecordingSlot(e.detail)}
-                ></hffv-timeline-view>
-              `}
+          <div class="feed-scroll">
+            ${this._viewMode === 'list'
+              ? this._renderGroupedList()
+              : html`
+                  <hffv-timeline-view
+                    .hass=${this.hass}
+                    .instanceId=${this._instanceId ?? ''}
+                    .events=${this._events}
+                    .recordings=${this._recordings}
+                    .selectedEventId=${this._selectedEvent?.id ?? ''}
+                    .selectedRecordingStart=${this._selectedRecording?.startTime ?? 0}
+                    @event-selected=${(e: CustomEvent<{ event: FrigateEvent }>) =>
+                      void this._selectEvent(e.detail.event)}
+                    @recording-selected=${(e: CustomEvent<RecordingSlot>) =>
+                      void this._selectRecordingSlot(e.detail)}
+                  ></hffv-timeline-view>
+                `}
+          </div>
         </div>
 
         <div class="floating-controls">

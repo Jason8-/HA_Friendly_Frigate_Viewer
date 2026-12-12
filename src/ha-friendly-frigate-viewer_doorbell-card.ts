@@ -50,6 +50,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _clipTimeLabel = '';
   @state() private _error: string | null = null;
   @state() private _aiStatus: Record<string, 'loading' | 'success' | 'error'> = {};
+  @state() private _downloadStatus: 'idle' | 'loading' | 'success' | 'error' = 'idle';
   @state() private _webrtcConnected = false;
   @state() private _twoWaySupported = false;
   @state() private _loadingMore = false;
@@ -623,6 +624,69 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  private async _downloadClip(event?: FrigateEvent): Promise<void> {
+    if (!this._instanceId || this._downloadStatus === 'loading') return;
+
+    const targetEvent = event ?? this._selectedEvent;
+    const targetRec = !targetEvent ? this._selectedRecording : null;
+    if (!targetEvent && !targetRec) return;
+
+    const cameraName =
+      this._config.frigate_camera_name ||
+      inferFrigateCameraName(this._config.camera_entity, this.hass);
+
+    let url = '';
+    let filename = '';
+    if (targetEvent) {
+      url = this.hass.hassUrl(
+        `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(targetEvent.id)}/clip.mp4`,
+      );
+      const stamp = new Date(targetEvent.start_time * 1000)
+        .toISOString()
+        .replace(/[:.]/g, '-')
+        .slice(0, 19);
+      filename = `${targetEvent.camera || cameraName}_${targetEvent.label}_${stamp}.mp4`;
+    } else if (targetRec) {
+      url = this.hass.hassUrl(
+        `/api/frigate/${encodeURIComponent(this._instanceId)}/recording/${encodeURIComponent(cameraName)}/start/${Math.floor(targetRec.startTime)}/end/${Math.floor(targetRec.endTime)}?download=true`,
+      );
+      const stamp = new Date(targetRec.startTime * 1000)
+        .toISOString()
+        .replace(/[:.]/g, '-')
+        .slice(0, 19);
+      filename = `${cameraName}_recording_${stamp}.mp4`;
+    }
+
+    this._downloadStatus = 'loading';
+    try {
+      const accessToken = this.hass?.auth?.data?.access_token;
+      const resp = await fetch(url, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+      this._downloadStatus = 'success';
+    } catch (err) {
+      console.warn('[ha-friendly-frigate-viewer] Failed to download clip:', err);
+      this._downloadStatus = 'error';
+      this._error = `Failed to download clip: ${String(err)}`;
+    }
+
+    window.setTimeout(() => {
+      this._downloadStatus = 'idle';
+    }, 3000);
+  }
+
   private async _describeEvent(event: FrigateEvent, force = false): Promise<void> {
     if (!this._config.ai_provider || this._config.ai_provider === 'none') return;
     this._aiStatus = { ...this._aiStatus, [event.id]: 'loading' };
@@ -753,6 +817,26 @@ export class FrigateDoorbellCard extends LitElement {
                     style="--mdc-icon-size: 18px;"
                   ></ha-icon>
                 </button>
+                <button
+                  class="event-more-btn ${this._downloadStatus === 'success' ? 'success' : ''} ${this._downloadStatus === 'error' ? 'error' : ''}"
+                  title="Download clip"
+                  @click=${(e: Event) => {
+                    e.stopPropagation();
+                    void this._downloadClip(ev);
+                  }}
+                >
+                  <ha-icon
+                    icon=${this._downloadStatus === 'loading'
+                      ? 'mdi:loading'
+                      : this._downloadStatus === 'success'
+                        ? 'mdi:check'
+                        : this._downloadStatus === 'error'
+                          ? 'mdi:close'
+                          : 'mdi:download'}
+                    class=${this._downloadStatus === 'loading' ? 'spin' : ''}
+                    style="--mdc-icon-size: 18px;"
+                  ></ha-icon>
+                </button>
                 ${this._config.ai_provider && this._config.ai_provider !== 'none'
                   ? (() => {
                       const st = this._aiStatus[ev.id];
@@ -852,6 +936,26 @@ export class FrigateDoorbellCard extends LitElement {
                 : html`<span>${this._clipTimeLabel}</span>`}
             </div>
             <div class="overlay-actions">
+              ${!isLive
+                ? html`
+                    <button
+                      class="icon-pill-btn"
+                      @click=${() => void this._downloadClip()}
+                      title="Download clip"
+                    >
+                      <ha-icon
+                        icon=${this._downloadStatus === 'loading'
+                          ? 'mdi:loading'
+                          : this._downloadStatus === 'success'
+                            ? 'mdi:check'
+                            : this._downloadStatus === 'error'
+                              ? 'mdi:close'
+                              : 'mdi:download'}
+                        class=${this._downloadStatus === 'loading' ? 'spin' : ''}
+                      ></ha-icon>
+                    </button>
+                  `
+                : null}
               <button
                 class="icon-pill-btn"
                 @click=${this._toggleMute}

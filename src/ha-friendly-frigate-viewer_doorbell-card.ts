@@ -54,6 +54,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _twoWaySupported = false;
   @state() private _loadingMore = false;
   @state() private _hasMoreEvents = true;
+  @state() private _initialLoading = true;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -115,6 +116,29 @@ export class FrigateDoorbellCard extends LitElement {
       this.style.setProperty('--hffv-card-height', '680px');
     } else {
       this.style.removeProperty('--hffv-card-height');
+    }
+
+    // Hydrate cached events immediately for instant render (especially on cellular)
+    if (this._events.length === 0) {
+      try {
+        const cachedEvents = localStorage.getItem(`hffv_events_${config.camera_entity}`);
+        if (cachedEvents) {
+          const parsed = JSON.parse(cachedEvents) as FrigateEvent[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            this._events = parsed;
+            this._initialLoading = false;
+          }
+        }
+        const cachedDays = localStorage.getItem(`hffv_days_${config.camera_entity}`);
+        if (cachedDays) {
+          const parsedDays = JSON.parse(cachedDays) as string[];
+          if (Array.isArray(parsedDays)) {
+            this._activeDays = parsedDays;
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
     }
   }
 
@@ -203,6 +227,14 @@ export class FrigateDoorbellCard extends LitElement {
             .map((d) => d.day),
         ),
       );
+      try {
+        localStorage.setItem(
+          `hffv_days_${this._config.camera_entity}`,
+          JSON.stringify(this._activeDays),
+        );
+      } catch {
+        // Ignore storage errors
+      }
     } catch {
       // Ignore summary errors
     }
@@ -252,8 +284,20 @@ export class FrigateDoorbellCard extends LitElement {
       this._events = events;
       this._recordings = recordings;
       this._hasMoreEvents = events.length >= (this._config.max_events ?? 50);
+      this._initialLoading = false;
+      if (!this._selectedDate && !this._selectedLabel) {
+        try {
+          localStorage.setItem(
+            `hffv_events_${this._config.camera_entity}`,
+            JSON.stringify(events.slice(0, 30)),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
       void this._prepopulateAiDescriptions();
     } catch (err) {
+      this._initialLoading = false;
       const msg =
         (err as { message?: string })?.message ??
         (typeof err === 'string' ? err : JSON.stringify(err));
@@ -363,6 +407,9 @@ export class FrigateDoorbellCard extends LitElement {
     this._webrtcConnected = false;
     this._twoWaySupported = false;
     try {
+      const cameraName =
+        this._config.frigate_camera_name ||
+        inferFrigateCameraName(this._config.camera_entity, this.hass);
       this._webrtc = await startWebRtcStream(
         this.hass,
         this._config.camera_entity,
@@ -371,6 +418,8 @@ export class FrigateDoorbellCard extends LitElement {
         (supported) => {
           this._twoWaySupported = supported;
         },
+        this._config.go2rtc_url,
+        cameraName,
       );
       this._liveVideoEl.onloadeddata = () => {
         this._webrtcConnected = true;
@@ -655,7 +704,9 @@ export class FrigateDoorbellCard extends LitElement {
 
   private _renderGroupedList() {
     if (this._events.length === 0) {
-      return html`<div class="empty-state">No recorded events for this selection.</div>`;
+      return html`<div class="empty-state">
+        ${this._initialLoading ? 'Loading events…' : 'No recorded events for this selection.'}
+      </div>`;
     }
 
     let lastGroup = '';

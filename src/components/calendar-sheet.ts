@@ -11,9 +11,12 @@ export class FdcCalendarSheet extends LitElement {
   @state() private viewYear = new Date().getFullYear();
   @state() private viewMonth = new Date().getMonth(); // 0-indexed
   @state() private _dragOffsetY = 0;
+  @state() private _dragOffsetX = 0;
   @state() private _dragging = false;
 
+  private _dragStartX = 0;
   private _dragStartY = 0;
+  private _dragAxis: 'none' | 'x' | 'y' = 'none';
   private _pointerActive = false;
   private _dragCaptured = false;
 
@@ -43,6 +46,8 @@ export class FdcCalendarSheet extends LitElement {
       box-sizing: border-box;
       box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
       touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
       transition: transform 0.2s ease;
     }
 
@@ -102,6 +107,11 @@ export class FdcCalendarSheet extends LitElement {
       grid-template-columns: repeat(7, 1fr);
       gap: 6px;
       text-align: center;
+      transition: transform 0.18s ease;
+    }
+
+    .grid.dragging {
+      transition: none;
     }
 
     .weekday {
@@ -193,6 +203,8 @@ export class FdcCalendarSheet extends LitElement {
 
   private _close() {
     this._dragOffsetY = 0;
+    this._dragOffsetX = 0;
+    this._dragAxis = 'none';
     this._dragging = false;
     this._pointerActive = false;
     this._dragCaptured = false;
@@ -201,19 +213,30 @@ export class FdcCalendarSheet extends LitElement {
 
   private _onPointerDown(e: PointerEvent) {
     const target = e.target as HTMLElement | null;
-    if (target?.closest('button:not(.handle-bar)')) {
+    if (target?.closest('.nav-btn')) {
       return;
     }
     this._pointerActive = true;
     this._dragCaptured = false;
+    this._dragAxis = 'none';
+    this._dragStartX = e.clientX;
     this._dragStartY = e.clientY;
     this._dragOffsetY = 0;
+    this._dragOffsetX = 0;
   }
 
   private _onPointerMove(e: PointerEvent) {
     if (!this._pointerActive) return;
-    const dy = Math.max(0, e.clientY - this._dragStartY);
-    if (!this._dragging && dy > 6) {
+    const dx = e.clientX - this._dragStartX;
+    const dy = e.clientY - this._dragStartY;
+
+    if (this._dragAxis === 'none') {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      this._dragAxis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      if (this._dragAxis === 'y' && dy < 0) {
+        this._dragAxis = 'none';
+        return;
+      }
       this._dragging = true;
       if (!this._dragCaptured) {
         this._dragCaptured = true;
@@ -224,22 +247,38 @@ export class FdcCalendarSheet extends LitElement {
         }
       }
     }
-    if (this._dragging) {
-      this._dragOffsetY = dy;
+
+    if (this._dragAxis === 'x') {
+      this._dragOffsetX = Math.max(-120, Math.min(120, dx));
+    } else if (this._dragAxis === 'y') {
+      this._dragOffsetY = Math.max(0, dy);
     }
   }
 
   private _onPointerUp() {
     if (!this._pointerActive) return;
     this._pointerActive = false;
+    const axis = this._dragAxis;
+    const offsetX = this._dragOffsetX;
+    const offsetY = this._dragOffsetY;
     const wasDragging = this._dragging;
+
     this._dragging = false;
     this._dragCaptured = false;
-    if (wasDragging && this._dragOffsetY > 80) {
+    this._dragAxis = 'none';
+    this._dragOffsetX = 0;
+
+    if (wasDragging && axis === 'x') {
+      if (offsetX <= -50) {
+        this._nextMonth();
+      } else if (offsetX >= 50) {
+        this._prevMonth();
+      }
+    } else if (wasDragging && axis === 'y' && offsetY > 80) {
       this._close();
-    } else {
-      this._dragOffsetY = 0;
+      return;
     }
+    this._dragOffsetY = 0;
   }
 
   render() {
@@ -286,7 +325,10 @@ export class FdcCalendarSheet extends LitElement {
             <button class="nav-btn" @click=${this._nextMonth} aria-label="Next month">&rsaquo;</button>
           </div>
 
-          <div class="grid">
+          <div
+            class="grid ${this._dragging && this._dragAxis === 'x' ? 'dragging' : ''}"
+            style="transform: translateX(${this._dragOffsetX}px)"
+          >
             ${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => html`<div class="weekday">${d}</div>`)}
             ${cells.map((day) => {
               if (!day) return html`<div></div>`;

@@ -51,6 +51,18 @@ export const cardStyles = css`
     overflow: hidden;
   }
 
+  .video-stage:fullscreen,
+  .video-stage.pseudo-fullscreen {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    max-height: 100vh;
+    aspect-ratio: auto;
+    z-index: 9999;
+    background: #000;
+  }
+
   .video-zoom-layer {
     width: 100%;
     height: 100%;
@@ -456,7 +468,7 @@ export const cardStyles = css`
     transition: bottom 0.15s ease;
   }
 
-  ha-card.playing-clip .floating-controls {
+  ha-card:not(.wide).playing-clip .floating-controls {
     bottom: 72px;
   }
 
@@ -536,6 +548,10 @@ export const cardStyles = css`
   }
 
   ha-card.wide .floating-controls {
-    left: calc((100% - 390px) / 2);
+    left: auto;
+    right: 0;
+    width: 390px;
+    justify-content: center;
+    transform: none;
   }
 `;

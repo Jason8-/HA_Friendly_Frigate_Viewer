@@ -8,7 +8,7 @@ export interface RecordingSlot {
   endTime: number;
 }
 
-@customElement('fdc-timeline-view')
+@customElement('hffv-timeline-view')
 export class FdcTimelineView extends LitElement {
   @property({ attribute: false }) hass!: HomeAssistant;
   @property({ type: String }) instanceId = '';

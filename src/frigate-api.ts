@@ -8,27 +8,51 @@ import type {
 } from './types';
 
 /**
- * Discover configured Frigate integration instance IDs from Home Assistant.
+ * Discover the Frigate instance_id (`client_id`) for a camera entity.
+ * Frigate camera entities expose `attributes.client_id` (typically `"frigate"`).
  */
-export async function discoverFrigateInstanceId(hass: HomeAssistant): Promise<string | null> {
+export async function discoverFrigateInstanceId(
+  hass: HomeAssistant,
+  cameraEntity?: string,
+): Promise<string | null> {
+  if (cameraEntity) {
+    const clientId = hass.states[cameraEntity]?.attributes?.client_id;
+    if (typeof clientId === 'string' && clientId.length > 0) {
+      return clientId;
+    }
+  }
+
+  // Fallback: scan any Frigate camera entity for client_id
+  for (const entity of Object.values(hass.states)) {
+    if (entity.entity_id.startsWith('camera.') && typeof entity.attributes?.client_id === 'string') {
+      return entity.attributes.client_id;
+    }
+  }
+
   try {
     const entries = await hass.callWS<FrigateConfigEntry[]>({
       type: 'config_entries/get',
       domain: 'frigate',
     });
-    const loaded = entries.find((e) => e.state === 'loaded') ?? entries[0];
-    return loaded?.entry_id ?? null;
+    if (entries.length > 0) {
+      return 'frigate';
+    }
   } catch {
-    return null;
+    // Non-admin users may not have access to config_entries/get
   }
+
+  return null;
 }
 
 /**
- * Derive the Frigate camera name from a Home Assistant camera entity_id
- * (e.g. `camera.back_door_doorbell` -> `back_door_doorbell`).
- * Users can override this explicitly in the card config if renamed.
+ * Resolve the exact Frigate camera name from HA state attributes (`camera_name`),
+ * falling back to inferring from the entity_id if not present.
  */
-export function inferFrigateCameraName(cameraEntity: string): string {
+export function inferFrigateCameraName(cameraEntity: string, hass?: HomeAssistant): string {
+  const attrName = hass?.states[cameraEntity]?.attributes?.camera_name;
+  if (typeof attrName === 'string' && attrName.length > 0) {
+    return attrName;
+  }
   const objectId = cameraEntity.includes('.') ? cameraEntity.split('.')[1] : cameraEntity;
   return objectId.replace(/_(fluent|sub|main|hd|sd)$/i, '');
 }

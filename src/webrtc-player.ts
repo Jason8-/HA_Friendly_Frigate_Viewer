@@ -44,19 +44,13 @@ export async function startWebRtcStream(
   let localAudioTrack: MediaStreamTrack | null = null;
   let supportsTwoWayAudio = false;
 
-  // Receive video + audio from camera
+  // Receive video from camera
   pc.addTransceiver('video', { direction: 'recvonly' });
 
-  if (enableTwoWayAudio) {
-    // Request sendrecv audio transceiver so we can unmute mic on demand without renegotiation
-    const audioTransceiver = pc.addTransceiver('audio', { direction: 'sendrecv' });
-    // Start with mic muted until user taps "Talk"
-    if (audioTransceiver.sender.track) {
-      audioTransceiver.sender.track.enabled = false;
-    }
-  } else {
-    pc.addTransceiver('audio', { direction: 'recvonly' });
-  }
+  // Keep a direct reference to the audio transceiver so we never confuse it with the video sender
+  const audioTransceiver = pc.addTransceiver('audio', {
+    direction: enableTwoWayAudio ? 'sendrecv' : 'recvonly',
+  });
 
   const remoteStream = new MediaStream();
   pc.ontrack = (event) => {
@@ -125,7 +119,7 @@ export async function startWebRtcStream(
 
   const setTalkEnabled = async (enabled: boolean): Promise<boolean> => {
     if (!enableTwoWayAudio) return false;
-    const audioSender = pc.getSenders().find((s) => s.track?.kind === 'audio' || !s.track);
+    const audioSender = audioTransceiver.sender;
 
     if (enabled) {
       if (!navigator.mediaDevices?.getUserMedia) {
@@ -141,7 +135,7 @@ export async function startWebRtcStream(
           },
         });
         localAudioTrack = micStream.getAudioTracks()[0] ?? null;
-        if (localAudioTrack && audioSender) {
+        if (localAudioTrack) {
           await audioSender.replaceTrack(localAudioTrack);
         }
       }

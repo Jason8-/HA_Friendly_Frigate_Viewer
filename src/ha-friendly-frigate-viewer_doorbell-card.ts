@@ -44,6 +44,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _viewMode: TimelineViewMode = 'list';
   @state() private _showFilters = false;
   @state() private _showSearch = false;
+  @state() private _searchFocused = false;
   @state() private _searchQuery = '';
   @state() private _selectedLabel: string | null = null;
   @state() private _calendarOpen = false;
@@ -549,6 +550,8 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private async _selectEvent(event: FrigateEvent): Promise<void> {
+    this._searchInputEl?.blur();
+    this._searchFocused = false;
     await this._teardownLiveStream();
     this._teardownClipPlayer();
     this._selectedRecording = null;
@@ -941,7 +944,7 @@ export class FrigateDoorbellCard extends LitElement {
     const talkMode = this._config.talk_mode ?? 'toggle';
 
     return html`
-      <ha-card>
+      <ha-card class=${this._searchFocused ? 'search-focused' : ''}>
         <div class="video-stage">
           ${isLive
             ? this._config.live_player === 'ha_stream'
@@ -1073,6 +1076,12 @@ export class FrigateDoorbellCard extends LitElement {
                     type="text"
                     placeholder="Search by description or name…"
                     .value=${this._searchQuery}
+                    @focus=${() => (this._searchFocused = true)}
+                    @blur=${() => {
+                      window.setTimeout(() => {
+                        this._searchFocused = false;
+                      }, 150);
+                    }}
                     @input=${(e: Event) => {
                       this._searchQuery = (e.target as HTMLInputElement).value;
                     }}

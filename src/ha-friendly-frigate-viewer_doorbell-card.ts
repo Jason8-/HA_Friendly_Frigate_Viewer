@@ -76,6 +76,7 @@ export class FrigateDoorbellCard extends LitElement {
       type: 'custom:ha-friendly-frigate-viewer_doorbell-card',
       camera_entity: firstCamera,
       fill_height: true,
+      live_player: 'webrtc',
       two_way_audio: true,
       talk_mode: 'toggle',
       default_muted: true,
@@ -91,6 +92,7 @@ export class FrigateDoorbellCard extends LitElement {
     }
     this._config = {
       fill_height: true,
+      live_player: 'webrtc',
       two_way_audio: true,
       talk_mode: 'toggle',
       default_muted: true,
@@ -293,7 +295,14 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private async _ensureLiveStream(): Promise<void> {
-    if (this._selectedEvent || this._selectedRecording || !this._liveVideoEl) return;
+    if (
+      this._selectedEvent ||
+      this._selectedRecording ||
+      !this._liveVideoEl ||
+      this._config.live_player === 'ha_stream'
+    ) {
+      return;
+    }
     await this._teardownLiveStream();
     this._webrtcConnected = false;
     this._twoWaySupported = false;
@@ -565,18 +574,30 @@ export class FrigateDoorbellCard extends LitElement {
       <ha-card>
         <div class="video-stage">
           ${isLive
-            ? html`
-                <video
-                  id="live-video"
-                  autoplay
-                  playsinline
-                  .muted=${this._muted}
-                  style=${this._webrtcConnected ? '' : 'display:none'}
-                ></video>
-                ${!this._webrtcConnected && fallbackStreamUrl
-                  ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
-                  : null}
-              `
+            ? this._config.live_player === 'ha_stream'
+              ? html`
+                  <ha-camera-stream
+                    .hass=${this.hass}
+                    .stateObj=${this.hass.states[this._config.camera_entity]}
+                    .muted=${this._muted}
+                    allow-exoplayer
+                    style="width:100%;height:100%;display:block;"
+                  ></ha-camera-stream>
+                `
+              : html`
+                  <video
+                    id="live-video"
+                    autoplay
+                    playsinline
+                    .muted=${this._muted}
+                    style=${this._webrtcConnected
+                      ? ''
+                      : 'position:absolute;inset:0;opacity:0;pointer-events:none;'}
+                  ></video>
+                  ${!this._webrtcConnected && fallbackStreamUrl
+                    ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
+                    : null}
+                `
             : html`<video
                 id="clip-video"
                 src=${clipUrl}

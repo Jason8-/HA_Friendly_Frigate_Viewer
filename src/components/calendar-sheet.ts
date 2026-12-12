@@ -1,7 +1,7 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 
-@customElement('fdc-calendar-sheet')
+@customElement('hffv-calendar-sheet')
 export class FdcCalendarSheet extends LitElement {
   @property({ type: Boolean }) open = false;
   @property({ type: String }) selectedDate = ''; // YYYY-MM-DD

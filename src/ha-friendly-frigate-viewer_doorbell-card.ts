@@ -1191,7 +1191,9 @@ export class FrigateDoorbellCard extends LitElement {
     const talkMode = this._config.talk_mode ?? 'toggle';
 
     return html`
-      <ha-card class="${this._isWide ? 'wide' : ''} ${this._searchFocused ? 'search-focused' : ''}">
+      <ha-card
+        class="${this._isWide ? 'wide' : ''} ${this._searchFocused ? 'search-focused' : ''} ${!isLive ? 'playing-clip' : ''}"
+      >
         <div class="video-stage">
           <div
             class="video-zoom-layer"
@@ -1480,14 +1482,6 @@ export class FrigateDoorbellCard extends LitElement {
                   <span>Live</span>
                 </button>
               `}
-
-          <button
-            class="menu-circle-btn"
-            title="Refresh events"
-            @click=${() => void this._loadEvents()}
-          >
-            <ha-icon icon="mdi:menu" style="--mdc-icon-size: 20px;"></ha-icon>
-          </button>
         </div>
 
         <hffv-calendar-sheet

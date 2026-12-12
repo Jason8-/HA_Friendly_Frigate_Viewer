@@ -38,6 +38,8 @@ export type AiProvider = 'none' | 'frigate_genai' | 'ha_ai_task' | 'ha_conversat
 
 export type TalkMode = 'toggle' | 'hold';
 
+export type LivePlayerMode = 'webrtc' | 'ha_stream';
+
 export type TimelineViewMode = 'list' | 'timeline';
 
 export interface FrigateDoorbellCardConfig {
@@ -49,6 +51,7 @@ export interface FrigateDoorbellCardConfig {
   title?: string;
   aspect_ratio?: string;
   fill_height?: boolean;
+  live_player?: LivePlayerMode;
   two_way_audio?: boolean;
   talk_mode?: TalkMode;
   default_muted?: boolean;

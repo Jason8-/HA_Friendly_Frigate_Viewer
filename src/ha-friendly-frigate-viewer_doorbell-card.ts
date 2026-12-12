@@ -88,6 +88,7 @@ export class FrigateDoorbellCard extends LitElement {
   private _lastDoorbellState = '';
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
+  private _clipIdleTimer: number | null = null;
   private _resizeObserver: ResizeObserver | null = null;
   private _activePointers = new Map<number, { x: number; y: number }>();
   private _pinchStartDist = 0;
@@ -160,6 +161,7 @@ export class FrigateDoorbellCard extends LitElement {
       default_view: 'list',
       ai_provider: 'none',
       ai_prepopulate_limit: 10,
+      clip_idle_return_seconds: 30,
     };
   }
 
@@ -177,6 +179,7 @@ export class FrigateDoorbellCard extends LitElement {
       ai_provider: 'none',
       ai_prepopulate_limit: 10,
       max_events: 50,
+      clip_idle_return_seconds: 30,
       ...config,
     };
     this._muted = this._config.default_muted ?? true;
@@ -305,6 +308,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._resizeObserver = null;
     }
     this._clearError();
+    this._clearClipIdleTimer();
     if (this._retryTimer !== null) {
       window.clearTimeout(this._retryTimer);
       this._retryTimer = null;
@@ -799,7 +803,28 @@ export class FrigateDoorbellCard extends LitElement {
     this._talking = false;
   }
 
+  private _clearClipIdleTimer(): void {
+    if (this._clipIdleTimer !== null) {
+      window.clearTimeout(this._clipIdleTimer);
+      this._clipIdleTimer = null;
+    }
+  }
+
+  private _scheduleClipIdleReturn(): void {
+    this._clearClipIdleTimer();
+    const delaySec = this._config?.clip_idle_return_seconds ?? 30;
+    if (delaySec <= 0) return;
+    if (this._selectedEvent === null && this._selectedRecording === null) return;
+    this._clipIdleTimer = window.setTimeout(() => {
+      this._clipIdleTimer = null;
+      if (this._selectedEvent !== null || this._selectedRecording !== null) {
+        this._switchToLive();
+      }
+    }, delaySec * 1000);
+  }
+
   private _teardownClipPlayer(): void {
+    this._clearClipIdleTimer();
     if (this._hls) {
       this._hls.destroy();
       this._hls = null;
@@ -1091,6 +1116,7 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private _onClipScrubInput(e: Event): void {
+    this._clearClipIdleTimer();
     const input = e.target as HTMLInputElement;
     const val = Number(input.value);
     this._clipSeeking = true;
@@ -1536,8 +1562,15 @@ export class FrigateDoorbellCard extends LitElement {
                   autoplay
                   playsinline
                   .muted=${this._muted}
-                  @play=${() => (this._clipPaused = false)}
+                  @play=${() => {
+                    this._clipPaused = false;
+                    this._clearClipIdleTimer();
+                  }}
                   @pause=${() => (this._clipPaused = true)}
+                  @ended=${() => {
+                    this._clipPaused = true;
+                    this._scheduleClipIdleReturn();
+                  }}
                   @timeupdate=${this._onClipTimeUpdate}
                   @loadedmetadata=${this._onClipTimeUpdate}
                   @durationchange=${this._onClipTimeUpdate}

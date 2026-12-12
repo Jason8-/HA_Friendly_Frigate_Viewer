@@ -200,8 +200,39 @@ export function getEventClipUrl(
   eventId: string,
 ): string {
   return hass.hassUrl(
-    `/api/frigate/${encodeURIComponent(instanceId)}/vod/event/${encodeURIComponent(eventId)}/index.m3u8`,
+    `/api/frigate/${encodeURIComponent(instanceId)}/vod/event/${encodeURIComponent(eventId)}/master.m3u8`,
   );
+}
+
+/**
+ * Resolve the official playable clip URL via Home Assistant's `media_source/resolve_media`
+ * (which returns a signed URL for the exact stream format supported by frigate-hass-integration),
+ * falling back to Frigate's VOD HLS master playlist.
+ */
+export async function resolveEventClipUrl(
+  hass: HomeAssistant,
+  instanceId: string,
+  cameraName: string,
+  eventId: string,
+): Promise<{ url: string; mimeType: string }> {
+  try {
+    const res = await hass.callWS<{ url?: string; mime_type?: string }>({
+      type: 'media_source/resolve_media',
+      media_content_id: `media-source://frigate/${instanceId}/event/${cameraName}/${eventId}`,
+    });
+    if (res?.url) {
+      return {
+        url: hass.hassUrl(res.url),
+        mimeType: res.mime_type ?? '',
+      };
+    }
+  } catch {
+    // Fall back to direct Frigate VOD HLS URL
+  }
+  return {
+    url: getEventClipUrl(hass, instanceId, eventId),
+    mimeType: 'application/x-mpegURL',
+  };
 }
 
 /**
@@ -215,7 +246,7 @@ export function getRecordingClipUrl(
   endTime: number,
 ): string {
   return hass.hassUrl(
-    `/api/frigate/${encodeURIComponent(instanceId)}/vod/${encodeURIComponent(camera)}/start/${Math.floor(startTime)}/end/${Math.floor(endTime)}/index.m3u8`,
+    `/api/frigate/${encodeURIComponent(instanceId)}/vod/${encodeURIComponent(camera)}/start/${Math.floor(startTime)}/end/${Math.floor(endTime)}/master.m3u8`,
   );
 }
 

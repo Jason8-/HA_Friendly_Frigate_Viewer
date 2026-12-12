@@ -448,6 +448,12 @@ export const cardStyles = css`
   }
 
   /* Desktop / wide container split layout (placed after base rules to win cascade) */
+  @container (max-width: 719px) {
+    ha-card.search-focused .video-stage {
+      display: none;
+    }
+  }
+
   @container (min-width: 720px) {
     ha-card {
       display: grid;

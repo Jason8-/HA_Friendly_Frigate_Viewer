@@ -1,4 +1,4 @@
-# HA Friendly Frigate Viewer (`frigate-doorbell-card`)
+# HA Friendly Frigate Viewer (`ha-friendly-frigate-viewer_doorbell-card`)
 
 A **100% independent, Google Home / Nest-style** Lovelace custom card for Home Assistant + Frigate, built for public release via HACS.
 
@@ -10,7 +10,7 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 - **Event Actions**: Retain/star important clips in Frigate (`frigate/event/retain`), or regenerate AI descriptions.
 - **Pre-populated Generative AI Descriptions (Optional)**: Uses Frigate's built-in GenAI description if present, or optionally sends missing events to Home Assistant's native **AI Task** or **Conversation Agent** in the background.
 - **Visual Setup Wizard**: Zero YAML or hardcoded keys required—configure camera, talk mode, doorbell sensor, and AI provider from the Home Assistant UI.
-- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/frigate_doorbell_call.yaml`](blueprints/automation/frigate_doorbell_call.yaml) to send high-priority live-preview notifications to phones when the doorbell is pressed, deep-linking straight into `?live=1`.
+- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) to send high-priority live-preview notifications to phones when the doorbell is pressed, deep-linking straight into `?live=1`.
 
 ---
 
@@ -25,15 +25,15 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 ## Installation (HACS)
 1. Open **HACS** in Home Assistant → **Frontend** → **⋮** (top right) → **Custom repositories**.
 2. Add `https://github.com/Jason8-/HA_Friendly_Frigate_Viewer` with category **Dashboard** (Lovelace).
-3. Install **Frigate Doorbell Card** and reload your browser.
-4. Add a new card to any dashboard, search for **Frigate Doorbell Card**, and use the visual Setup Wizard.
+3. Install **HA Friendly Frigate Viewer** and reload your browser.
+4. Add a new card to any dashboard, search for **HA Friendly Frigate Viewer: Doorbell Card** (or `custom:ha-friendly-frigate-viewer_doorbell-card`), and use the visual Setup Wizard.
 
 ---
 
 ## Doorbell Phone Notifications (Blueprint)
-Import [`blueprints/automation/frigate_doorbell_call.yaml`](blueprints/automation/frigate_doorbell_call.yaml) in Home Assistant (**Settings → Automations & Scenes → Blueprints → Import Blueprint**):
+Import [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) in Home Assistant (**Settings → Automations & Scenes → Blueprints → Import Blueprint**):
 ```
-https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/frigate_doorbell_call.yaml
+https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml
 ```
 Select your doorbell `binary_sensor`, Frigate `camera`, phone `notify` targets, and the dashboard path containing this card (e.g. `/lovelace/doorbell?live=1`).
 
@@ -62,7 +62,7 @@ Select your doorbell `binary_sensor`, Frigate `camera`, phone `notify` targets, 
 npm install
 npm run build
 ```
-The compiled bundle is written to `dist/frigate-doorbell-card.js`.
+The compiled bundle is written to `dist/ha-friendly-frigate-viewer_doorbell-card.js`.
 
 ## License
 [MIT](LICENSE)

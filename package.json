@@ -1,0 +1,29 @@
+{
+  "name": "frigate-doorbell-card",
+  "version": "0.1.0",
+  "description": "A Google Home / Nest-style Home Assistant Lovelace card for Frigate cameras & doorbells with two-way audio, scrubbable timeline, calendar, and optional AI descriptions.",
+  "main": "dist/frigate-doorbell-card.js",
+  "module": "dist/frigate-doorbell-card.js",
+  "scripts": {
+    "dev": "vite build --watch",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "home-assistant",
+    "lovelace",
+    "frigate",
+    "doorbell",
+    "webrtc",
+    "hacs"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "lit": "^3.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}

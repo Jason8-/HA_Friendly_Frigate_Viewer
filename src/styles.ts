@@ -163,6 +163,55 @@ export const cardStyles = css`
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   }
 
+  .clip-controls-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 18px 12px 10px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.78));
+    color: #fff;
+    z-index: 3;
+  }
+
+  .clip-play-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .clip-play-btn:hover {
+    background: rgba(255, 255, 255, 0.28);
+  }
+
+  .clip-time {
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
+    opacity: 0.92;
+  }
+
+  .clip-range {
+    flex: 1;
+    min-width: 0;
+    height: 4px;
+    accent-color: var(--hffv-accent);
+    cursor: pointer;
+    margin: 0;
+  }
+
   /* Toolbar */
   .toolbar {
     display: flex;

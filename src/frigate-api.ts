@@ -220,7 +220,7 @@ export async function describeEventWithAi(
       return response?.response?.speech?.plain?.speech ?? null;
     }
   } catch (err) {
-    console.warn('[frigate-doorbell-card] AI description failed:', err);
+    console.warn('[ha-friendly-frigate-viewer] AI description failed:', err);
   }
 
   return null;

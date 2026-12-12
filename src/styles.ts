@@ -68,7 +68,6 @@ export const cardStyles = css`
     height: 100%;
     transform-origin: center center;
     touch-action: none;
-    will-change: transform;
   }
 
   .video-stage video,

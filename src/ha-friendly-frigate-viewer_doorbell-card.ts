@@ -41,6 +41,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _activeDays: string[] = [];
   @state() private _selectedDate = ''; // YYYY-MM-DD (empty = recent / all)
   @state() private _scrollDateLabel: string | null = null;
+  private _scrollDateIso: string | null = null;
   @state() private _selectedEvent: FrigateEvent | null = null;
   @state() private _selectedRecording: RecordingSlot | null = null;
   @state() private _viewMode: TimelineViewMode = 'list';
@@ -187,6 +188,12 @@ export class FrigateDoorbellCard extends LitElement {
             this._activeDays = parsedDays;
           }
         }
+        if (
+          this._config.two_way_audio !== false &&
+          localStorage.getItem(`hffv_twoway_${config.camera_entity}`) === 'true'
+        ) {
+          this._twoWaySupported = true;
+        }
       } catch {
         // Ignore storage errors
       }
@@ -287,13 +294,29 @@ export class FrigateDoorbellCard extends LitElement {
       this._muted = false;
     }
 
+    let cachedInstanceId: string | null = null;
+    try {
+      cachedInstanceId = localStorage.getItem(`hffv_instance_${this._config.camera_entity}`);
+    } catch {
+      // Ignore storage errors
+    }
+
     const instanceId =
       this._config.frigate_instance_id ||
+      cachedInstanceId ||
       (await discoverFrigateInstanceId(this.hass, this._config.camera_entity));
 
     if (!instanceId) {
       this._error = 'No Frigate integration instance found in Home Assistant.';
       return;
+    }
+
+    if (!this._config.frigate_instance_id && instanceId !== cachedInstanceId) {
+      try {
+        localStorage.setItem(`hffv_instance_${this._config.camera_entity}`, instanceId);
+      } catch {
+        // Ignore storage errors
+      }
     }
 
     this._instanceId = instanceId;
@@ -497,17 +520,89 @@ export class FrigateDoorbellCard extends LitElement {
         : container.querySelectorAll('.event-card[data-day]');
 
     let topDay: string | null = null;
+    let topIso: string | null = null;
     for (const row of rows) {
       const rect = row.getBoundingClientRect();
       if (rect.height === 0) continue;
       if (rect.bottom > containerTop) {
         topDay = row.getAttribute('data-day');
+        topIso = row.getAttribute('data-date-iso');
         break;
       }
     }
 
+    this._scrollDateIso = topIso;
     if (topDay !== this._scrollDateLabel) {
       this._scrollDateLabel = topDay;
+    }
+  }
+
+  private async _jumpToDate(dateIso: string): Promise<void> {
+    this._calendarOpen = false;
+    this._selectedDate = '';
+
+    const findTargetEl = (): HTMLElement | null => {
+      if (this._viewMode === 'timeline') {
+        const tl = this.shadowRoot?.querySelector('hffv-timeline-view');
+        return (tl?.shadowRoot?.querySelector(
+          `.timeline-row[data-date-iso="${dateIso}"]`,
+        ) ?? null) as HTMLElement | null;
+      }
+      return (this.shadowRoot?.querySelector(
+        `.feed-scroll .day-header[data-date-iso="${dateIso}"], .feed-scroll .event-card[data-date-iso="${dateIso}"]`,
+      ) ?? null) as HTMLElement | null;
+    };
+
+    let targetEl = findTargetEl();
+    if (!targetEl && this._instanceId) {
+      const cameraName =
+        this._config.frigate_camera_name ||
+        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const endOfDay = Math.floor(new Date(`${dateIso}T23:59:59`).getTime() / 1000);
+      const labels = this._selectedLabel
+        ? [this._selectedLabel]
+        : this._config.labels_filter;
+      const limit = this._config.max_events ?? 50;
+
+      try {
+        const fetched = await fetchFrigateEvents(this.hass, {
+          instanceId: this._instanceId,
+          camera: cameraName,
+          before: endOfDay,
+          labels,
+          limit,
+        });
+        for (const ev of fetched) {
+          const cached = this._aiCache.get(ev.id);
+          if (cached) ev._aiDescription = cached;
+        }
+        this._events = fetched;
+        this._hasMoreEvents = fetched.length >= limit;
+        await this.updateComplete;
+        if (this._viewMode === 'timeline') {
+          const tl = this.shadowRoot?.querySelector('hffv-timeline-view') as
+            | (HTMLElement & { updateComplete?: Promise<unknown> })
+            | null;
+          await tl?.updateComplete;
+        }
+        targetEl = findTargetEl();
+      } catch {
+        // Ignore fetch errors during jump
+      }
+    }
+
+    const feedEl = this.shadowRoot?.querySelector('.feed-scroll') as HTMLElement | null;
+    if (feedEl && targetEl) {
+      const feedRect = feedEl.getBoundingClientRect();
+      const targetRect = targetEl.getBoundingClientRect();
+      feedEl.scrollTop += targetRect.top - feedRect.top;
+      this._updateScrollDateLabel(feedEl);
+    } else if (feedEl) {
+      feedEl.scrollTop = 0;
+      this._scrollDateIso = dateIso;
+      this._scrollDateLabel = this._formatDayHeader(
+        Math.floor(new Date(`${dateIso}T12:00:00`).getTime() / 1000),
+      );
     }
   }
 
@@ -562,18 +657,65 @@ export class FrigateDoorbellCard extends LitElement {
     }
     await this._teardownLiveStream();
     this._webrtcConnected = false;
-    this._twoWaySupported = false;
     try {
       const cameraName =
         this._config.frigate_camera_name ||
         inferFrigateCameraName(this._config.camera_entity, this.hass);
       let streamName = cameraName;
       let verifiedTwoWay: boolean | undefined;
+
+      const cacheKey = this._instanceId
+        ? `hffv_go2rtc_${this._instanceId}_${cameraName}`
+        : '';
       if (this._instanceId && !this._config.go2rtc_url) {
-        const info = await inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName);
-        streamName = info.streamName;
-        verifiedTwoWay = info.supportsTwoWayAudio;
+        try {
+          const raw = localStorage.getItem(cacheKey);
+          if (raw) {
+            const cached = JSON.parse(raw) as {
+              streamName: string;
+              supportsTwoWayAudio: boolean;
+            };
+            streamName = cached.streamName;
+            verifiedTwoWay = cached.supportsTwoWayAudio;
+          }
+        } catch {
+          // Ignore storage errors
+        }
+
+        if (verifiedTwoWay === undefined) {
+          const info = await inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName);
+          streamName = info.streamName;
+          verifiedTwoWay = info.supportsTwoWayAudio;
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(info));
+          } catch {
+            // Ignore storage errors
+          }
+        } else {
+          // Refresh go2rtc stream capabilities in background without delaying WebRTC startup
+          void inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName).then((info) => {
+            try {
+              localStorage.setItem(cacheKey, JSON.stringify(info));
+              localStorage.setItem(
+                `hffv_twoway_${this._config.camera_entity}`,
+                String(info.supportsTwoWayAudio),
+              );
+            } catch {
+              // Ignore storage errors
+            }
+            if (this._twoWaySupported !== info.supportsTwoWayAudio) {
+              this._twoWaySupported = info.supportsTwoWayAudio;
+            }
+          });
+        }
       }
+
+      if (verifiedTwoWay !== undefined && this._config.two_way_audio !== false) {
+        this._twoWaySupported = verifiedTwoWay;
+      } else {
+        this._twoWaySupported = false;
+      }
+
       this._webrtc = await startWebRtcStream(
         this.hass,
         this._config.camera_entity,
@@ -581,6 +723,14 @@ export class FrigateDoorbellCard extends LitElement {
         this._config.two_way_audio ?? true,
         (supported) => {
           this._twoWaySupported = supported;
+          try {
+            localStorage.setItem(
+              `hffv_twoway_${this._config.camera_entity}`,
+              String(supported),
+            );
+          } catch {
+            // Ignore storage errors
+          }
         },
         this._config.go2rtc_url,
         streamName,
@@ -1107,6 +1257,18 @@ export class FrigateDoorbellCard extends LitElement {
     }, 5000);
   }
 
+  private _toLocalIsoDate(epochSec: number): string {
+    const d = new Date(epochSec * 1000);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  private _activeCalendarDate(): string {
+    return this._scrollDateIso || this._selectedDate || this._toLocalIsoDate(Date.now() / 1000);
+  }
+
   private _formatDayHeader(epochSec: number): string {
     const d = new Date(epochSec * 1000);
     const today = new Date();
@@ -1167,6 +1329,7 @@ export class FrigateDoorbellCard extends LitElement {
     let lastGroup = '';
     return events.map((ev) => {
       const group = this._formatDayHeader(ev.start_time);
+      const dateIso = this._toLocalIsoDate(ev.start_time);
       const showHeader = group !== lastGroup;
       lastGroup = group;
 
@@ -1181,10 +1344,11 @@ export class FrigateDoorbellCard extends LitElement {
       const aiText = ev.data?.description ?? ev._aiDescription;
 
       return html`
-        ${showHeader ? html`<div class="day-header">${group}</div>` : null}
+        ${showHeader ? html`<div class="day-header" data-date-iso=${dateIso}>${group}</div>` : null}
         <div
           class="event-card ${isSelected ? 'selected' : ''}"
           data-day=${group}
+          data-date-iso=${dateIso}
           @click=${() => void this._selectEvent(ev)}
         >
           <img class="event-thumb" src=${thumbUrl} alt=${ev.label} loading="lazy" />
@@ -1556,9 +1720,7 @@ export class FrigateDoorbellCard extends LitElement {
 
         <div class="floating-controls">
           ${isLive
-            ? this._config.two_way_audio !== false &&
-              this._webrtcConnected &&
-              this._twoWaySupported
+            ? this._config.two_way_audio !== false && this._twoWaySupported
               ? html`
                   <button
                     class="primary-pill-btn ${this._talking ? 'talking' : ''}"
@@ -1591,17 +1753,11 @@ export class FrigateDoorbellCard extends LitElement {
 
         <hffv-calendar-sheet
           .open=${this._calendarOpen}
-          .selectedDate=${this._selectedDate}
+          .selectedDate=${this._activeCalendarDate()}
           .activeDays=${this._activeDays}
           @close=${() => (this._calendarOpen = false)}
-          @date-selected=${(e: CustomEvent<{ date: string }>) => {
-            this._selectedDate = e.detail.date;
-            this._scrollDateLabel = null;
-            this._calendarOpen = false;
-            const feedEl = this.shadowRoot?.querySelector('.feed-scroll') as HTMLElement | null;
-            if (feedEl) feedEl.scrollTop = 0;
-            void this._loadEvents();
-          }}
+          @date-selected=${(e: CustomEvent<{ date: string }>) =>
+            void this._jumpToDate(e.detail.date)}
         ></hffv-calendar-sheet>
       </ha-card>
     `;

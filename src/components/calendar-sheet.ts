@@ -132,8 +132,8 @@ export class FdcCalendarSheet extends LitElement {
     }
 
     .day-cell.selected {
-      background: #a8c7fa;
-      color: #062e6f;
+      background: var(--primary-color, #a8c7fa);
+      color: var(--text-primary-color, #ffffff);
       font-weight: 700;
     }
 
@@ -141,6 +141,17 @@ export class FdcCalendarSheet extends LitElement {
       display: none;
     }
   `;
+
+  protected updated(changedProps: Map<string, unknown>): void {
+    super.updated(changedProps);
+    if (changedProps.has('open') && this.open && this.selectedDate) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(this.selectedDate);
+      if (m) {
+        this.viewYear = Number(m[1]);
+        this.viewMonth = Number(m[2]) - 1;
+      }
+    }
+  }
 
   private _prevMonth() {
     if (this.viewMonth === 0) {

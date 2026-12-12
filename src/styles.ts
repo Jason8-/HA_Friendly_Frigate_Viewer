@@ -4,6 +4,7 @@ export const cardStyles = css`
   :host {
     display: block;
     height: 100%;
+    container-type: inline-size;
     --hffv-bg: #121316;
     --hffv-surface: #1e2025;
     --hffv-surface-active: #d3d5da;
@@ -28,7 +29,6 @@ export const cardStyles = css`
     flex-direction: column;
     height: var(--hffv-card-height, calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
     min-height: 480px;
-    container-type: inline-size;
   }
 
   .history-pane {

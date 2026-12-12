@@ -19,6 +19,8 @@ export class FdcCalendarSheet extends LitElement {
   private _dragAxis: 'none' | 'x' | 'y' = 'none';
   private _pointerActive = false;
   private _dragCaptured = false;
+  private _wheelAccumX = 0;
+  private _wheelCooldownUntil = 0;
 
   static styles = css`
     .backdrop {
@@ -281,6 +283,27 @@ export class FdcCalendarSheet extends LitElement {
     this._dragOffsetY = 0;
   }
 
+  private _onWheel(e: WheelEvent) {
+    if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) || Math.abs(e.deltaX) < 4) {
+      return;
+    }
+    e.preventDefault();
+    const now = Date.now();
+    if (now < this._wheelCooldownUntil) {
+      return;
+    }
+    this._wheelAccumX += e.deltaX;
+    if (this._wheelAccumX >= 45) {
+      this._wheelAccumX = 0;
+      this._wheelCooldownUntil = now + 320;
+      this._nextMonth();
+    } else if (this._wheelAccumX <= -45) {
+      this._wheelAccumX = 0;
+      this._wheelCooldownUntil = now + 320;
+      this._prevMonth();
+    }
+  }
+
   render() {
     if (!this.open) return null;
 
@@ -307,6 +330,7 @@ export class FdcCalendarSheet extends LitElement {
           @pointermove=${this._onPointerMove}
           @pointerup=${this._onPointerUp}
           @pointercancel=${this._onPointerUp}
+          @wheel=${this._onWheel}
         >
           <button
             class="handle-bar"

@@ -43,6 +43,8 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _selectedRecording: RecordingSlot | null = null;
   @state() private _viewMode: TimelineViewMode = 'list';
   @state() private _showFilters = false;
+  @state() private _showSearch = false;
+  @state() private _searchQuery = '';
   @state() private _selectedLabel: string | null = null;
   @state() private _calendarOpen = false;
   @state() private _muted = true;
@@ -767,15 +769,37 @@ export class FrigateDoorbellCard extends LitElement {
     });
   }
 
+  private _getFilteredEvents(): FrigateEvent[] {
+    const q = this._searchQuery.trim().toLowerCase();
+    if (!q) return this._events;
+    return this._events.filter((ev) => {
+      const haystack = [
+        ev.label,
+        ev.sub_label ?? '',
+        ev.data?.description ?? '',
+        ev._aiDescription ?? '',
+        ev.zones.join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }
+
   private _renderGroupedList() {
-    if (this._events.length === 0) {
+    const events = this._getFilteredEvents();
+    if (events.length === 0) {
       return html`<div class="empty-state">
-        ${this._initialLoading ? 'Loading events…' : 'No recorded events for this selection.'}
+        ${this._initialLoading
+          ? 'Loading events…'
+          : this._searchQuery.trim()
+            ? 'No matching events found.'
+            : 'No recorded events for this selection.'}
       </div>`;
     }
 
     let lastGroup = '';
-    return this._events.map((ev) => {
+    return events.map((ev) => {
       const group = this._formatDayHeader(ev.start_time);
       const showHeader = group !== lastGroup;
       lastGroup = group;
@@ -978,6 +1002,17 @@ export class FrigateDoorbellCard extends LitElement {
 
             <div class="toolbar-icons">
               <button
+                class="tool-btn ${this._showSearch ? 'active' : ''}"
+                title="Search events"
+                @click=${() => {
+                  this._showSearch = !this._showSearch;
+                  if (!this._showSearch) this._searchQuery = '';
+                }}
+              >
+                <ha-icon icon="mdi:magnify" style="--mdc-icon-size: 20px;"></ha-icon>
+              </button>
+
+              <button
                 class="tool-btn ${this._showFilters ? 'active' : ''}"
                 title="Filter detections"
                 @click=${() => (this._showFilters = !this._showFilters)}
@@ -998,6 +1033,37 @@ export class FrigateDoorbellCard extends LitElement {
               </button>
             </div>
           </div>
+
+          ${this._showSearch
+            ? html`
+                <div class="search-bar">
+                  <ha-icon
+                    icon="mdi:magnify"
+                    style="--mdc-icon-size: 18px; color: var(--hffv-text-muted);"
+                  ></ha-icon>
+                  <input
+                    class="search-input"
+                    type="text"
+                    placeholder="Search by description or name…"
+                    .value=${this._searchQuery}
+                    @input=${(e: Event) => {
+                      this._searchQuery = (e.target as HTMLInputElement).value;
+                    }}
+                  />
+                  ${this._searchQuery
+                    ? html`
+                        <button
+                          class="search-clear-btn"
+                          title="Clear search"
+                          @click=${() => (this._searchQuery = '')}
+                        >
+                          <ha-icon icon="mdi:close" style="--mdc-icon-size: 18px;"></ha-icon>
+                        </button>
+                      `
+                    : null}
+                </div>
+              `
+            : null}
 
           ${this._showFilters
             ? html`
@@ -1026,7 +1092,7 @@ export class FrigateDoorbellCard extends LitElement {
                   <hffv-timeline-view
                     .hass=${this.hass}
                     .instanceId=${this._instanceId ?? ''}
-                    .events=${this._events}
+                    .events=${this._getFilteredEvents()}
                     .recordings=${this._recordings}
                     .selectedEventId=${this._selectedEvent?.id ?? ''}
                     .selectedRecordingStart=${this._selectedRecording?.startTime ?? 0}

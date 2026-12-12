@@ -46,7 +46,6 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _calendarOpen = false;
   @state() private _muted = true;
   @state() private _talking = false;
-  @state() private _clipProgress = 0;
   @state() private _clipTimeLabel = '';
   @state() private _error: string | null = null;
   @state() private _aiLoadingId: string | null = null;
@@ -54,7 +53,6 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _twoWaySupported = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
-  @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
 
   private _webrtc: WebRtcSession | null = null;
   private _unsubEvents: (() => Promise<void>) | null = null;
@@ -340,15 +338,7 @@ export class FrigateDoorbellCard extends LitElement {
     await this._teardownLiveStream();
     this._selectedRecording = null;
     this._selectedEvent = event;
-    this._clipProgress = 0;
     this._clipTimeLabel = new Date(event.start_time * 1000).toLocaleTimeString();
-
-    void this.updateComplete.then(() => {
-      if (this._clipVideoEl) {
-        this._clipVideoEl.load();
-        void this._clipVideoEl.play().catch(() => {});
-      }
-    });
 
     if (
       this._config.ai_provider &&
@@ -364,7 +354,6 @@ export class FrigateDoorbellCard extends LitElement {
     await this._teardownLiveStream();
     this._selectedEvent = null;
     this._selectedRecording = slot;
-    this._clipProgress = 0;
     this._clipTimeLabel = new Date(slot.startTime * 1000).toLocaleTimeString();
   }
 
@@ -429,24 +418,6 @@ export class FrigateDoorbellCard extends LitElement {
       event._aiDescription = desc;
       this.requestUpdate();
     }
-  }
-
-  private _onClipTimeUpdate(): void {
-    const vid = this._clipVideoEl;
-    if (!vid || !vid.duration) return;
-    const baseStart = this._selectedEvent?.start_time ?? this._selectedRecording?.startTime;
-    if (!baseStart) return;
-    this._clipProgress = (vid.currentTime / vid.duration) * 100;
-    this._clipTimeLabel = new Date((baseStart + vid.currentTime) * 1000).toLocaleTimeString();
-  }
-
-  private _seekClip(e: MouseEvent): void {
-    const vid = this._clipVideoEl;
-    const target = e.currentTarget as HTMLElement;
-    if (!vid || !vid.duration) return;
-    const rect = target.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    vid.currentTime = ratio * vid.duration;
   }
 
   private _formatDayHeader(epochSec: number): string {
@@ -605,16 +576,17 @@ export class FrigateDoorbellCard extends LitElement {
                     ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
                     : null}
                 `
-            : html`<video
+            : html`<ha-hls-player
                 id="clip-video"
-                src=${clipUrl}
+                .hass=${this.hass}
+                .url=${clipUrl}
+                .muted=${this._muted}
                 controls
                 autoplay
                 playsinline
-                preload="auto"
-                .muted=${this._muted}
-                @timeupdate=${this._onClipTimeUpdate}
-              ></video>`}
+                allow-exoplayer
+                style="width:100%;height:100%;display:block;"
+              ></ha-hls-player>`}
 
           <div class="top-overlay">
             <div class="status-pill">
@@ -632,18 +604,6 @@ export class FrigateDoorbellCard extends LitElement {
               </button>
             </div>
           </div>
-
-          ${!isLive
-            ? html`
-                <div class="clip-scrubber" @click=${this._seekClip}>
-                  <div class="clip-scrubber-track">
-                    <div class="clip-scrubber-fill" style="width: ${this._clipProgress}%">
-                      <div class="clip-scrubber-thumb"></div>
-                    </div>
-                  </div>
-                </div>
-              `
-            : null}
         </div>
 
         <div class="history-pane">

@@ -841,6 +841,23 @@ export class FrigateDoorbellCard extends LitElement {
 
   private async _playAuthenticatedMp4(video: HTMLVideoElement, url: string): Promise<void> {
     try {
+      // Sign the HA API path so <video src> can stream progressively via HTTP range requests
+      const parsed = new URL(url, window.location.origin);
+      if (!parsed.searchParams.has('authSig') && parsed.pathname.startsWith('/api/')) {
+        try {
+          const signed = await this.hass.callWS<{ path: string }>({
+            type: 'auth/sign_path',
+            path: `${parsed.pathname}${parsed.search}`,
+          });
+          video.src = this.hass.hassUrl(signed.path);
+          video.load();
+          await video.play().catch(() => {});
+          return;
+        } catch {
+          // Fall back to authenticated blob fetch if sign_path is unavailable
+        }
+      }
+
       const accessToken = this.hass?.auth?.data?.access_token;
       const resp = await fetch(url, {
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
@@ -874,6 +891,7 @@ export class FrigateDoorbellCard extends LitElement {
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
+        startFragPrefetch: true,
         xhrSetup: (xhr) => {
           if (accessToken) {
             xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);

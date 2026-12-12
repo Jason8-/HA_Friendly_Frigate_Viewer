@@ -57,6 +57,70 @@ export function inferFrigateCameraName(cameraEntity: string, hass?: HomeAssistan
   return objectId.replace(/_(fluent|sub|main|hd|sd)$/i, '');
 }
 
+export interface Go2RtcStreamInfo {
+  streamName: string;
+  supportsTwoWayAudio: boolean;
+}
+
+interface Go2RtcProducer {
+  url?: string;
+  medias?: string[];
+}
+
+function producerHasTwoWayAudio(p: Go2RtcProducer): boolean {
+  if (Array.isArray(p.medias) && p.medias.length > 0) {
+    return p.medias.some((m) => /\baudio\b.*\b(recvonly|sendrecv)\b/i.test(m));
+  }
+  // Lazy/unconnected ONVIF producer before first consumer connects
+  return typeof p.url === 'string' && p.url.toLowerCase().startsWith('onvif://');
+}
+
+/**
+ * Query Frigate's go2rtc `/streams` proxy to check whether the camera's stream
+ * (or a `*_live` / sub-stream variant) actually has a two-way audio backchannel producer.
+ */
+export async function inspectGo2RtcTwoWayAudio(
+  hass: HomeAssistant,
+  instanceId: string,
+  cameraName: string,
+): Promise<Go2RtcStreamInfo> {
+  try {
+    const accessToken = hass?.auth?.data?.access_token;
+    const url = hass.hassUrl(
+      `/api/frigate/${encodeURIComponent(instanceId)}/go2rtc/streams`,
+    );
+    const resp = await fetch(url, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    });
+    if (!resp.ok) {
+      return { streamName: cameraName, supportsTwoWayAudio: false };
+    }
+    const streams = (await resp.json()) as Record<
+      string,
+      { producers?: Go2RtcProducer[] }
+    >;
+
+    const primary = streams[cameraName];
+    if (primary?.producers?.some(producerHasTwoWayAudio)) {
+      return { streamName: cameraName, supportsTwoWayAudio: true };
+    }
+
+    // Check `<camera>_live` or other `<camera>_*` variants if primary lacks backchannel
+    const liveCandidate = Object.keys(streams).find(
+      (name) =>
+        name.toLowerCase().startsWith(`${cameraName.toLowerCase()}_`) &&
+        streams[name]?.producers?.some(producerHasTwoWayAudio),
+    );
+    if (liveCandidate) {
+      return { streamName: liveCandidate, supportsTwoWayAudio: true };
+    }
+
+    return { streamName: cameraName, supportsTwoWayAudio: false };
+  } catch {
+    return { streamName: cameraName, supportsTwoWayAudio: false };
+  }
+}
+
 export interface FetchEventsOptions {
   instanceId: string;
   camera: string;

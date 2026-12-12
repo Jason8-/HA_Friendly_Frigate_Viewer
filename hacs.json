@@ -1,6 +1,6 @@
 {
-  "name": "Frigate Doorbell Card",
+  "name": "HA Friendly Frigate Viewer",
   "render_readme": true,
-  "filename": "frigate-doorbell-card.js",
+  "filename": "ha-friendly-frigate-viewer_doorbell-card.js",
   "content_in_root": false
 }

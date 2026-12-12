@@ -323,6 +323,27 @@ export const cardStyles = css`
     place-items: center;
     cursor: pointer;
     flex-shrink: 0;
+    transition: background 0.15s ease, color 0.15s ease;
+  }
+
+  .event-more-btn.success {
+    background: var(--hffv-live-green);
+    color: #fff;
+  }
+
+  .event-more-btn.error {
+    background: var(--hffv-danger);
+    color: #fff;
+  }
+
+  @keyframes hffv-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  .spin {
+    animation: hffv-spin 0.9s linear infinite;
   }
 
   /* Floating Bottom Pill */

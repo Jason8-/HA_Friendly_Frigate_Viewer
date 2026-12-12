@@ -3,23 +3,23 @@ import { css } from 'lit';
 export const cardStyles = css`
   :host {
     display: block;
-    --fdc-bg: #121316;
-    --fdc-surface: #1e2025;
-    --fdc-surface-active: #d3d5da;
-    --fdc-surface-active-text: #121316;
-    --fdc-text: #f1f3f4;
-    --fdc-text-muted: #9aa0a6;
-    --fdc-accent: #8ab4f8;
-    --fdc-live-green: #34a853;
-    --fdc-danger: #ea4335;
-    --fdc-pill-bg: rgba(20, 22, 26, 0.72);
-    --fdc-radius: 16px;
+    --hffv-bg: #121316;
+    --hffv-surface: #1e2025;
+    --hffv-surface-active: #d3d5da;
+    --hffv-surface-active-text: #121316;
+    --hffv-text: #f1f3f4;
+    --hffv-text-muted: #9aa0a6;
+    --hffv-accent: #8ab4f8;
+    --hffv-live-green: #34a853;
+    --hffv-danger: #ea4335;
+    --hffv-pill-bg: rgba(20, 22, 26, 0.72);
+    --hffv-radius: 16px;
     font-family: var(--ha-font-family-body, Roboto, system-ui, -apple-system, sans-serif);
   }
 
   ha-card {
-    background: var(--fdc-bg);
-    color: var(--fdc-text);
+    background: var(--hffv-bg);
+    color: var(--hffv-text);
     border-radius: var(--ha-card-border-radius, 16px);
     overflow: hidden;
     position: relative;
@@ -33,7 +33,7 @@ export const cardStyles = css`
   .video-stage {
     position: relative;
     width: 100%;
-    aspect-ratio: var(--fdc-aspect, 4 / 3);
+    aspect-ratio: var(--hffv-aspect, 4 / 3);
     max-height: 48%;
     background: #000;
     flex-shrink: 0;
@@ -66,7 +66,7 @@ export const cardStyles = css`
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: var(--fdc-pill-bg);
+    background: var(--hffv-pill-bg);
     backdrop-filter: blur(8px);
     color: #fff;
     padding: 6px 12px;
@@ -80,8 +80,8 @@ export const cardStyles = css`
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--fdc-live-green);
-    box-shadow: 0 0 8px var(--fdc-live-green);
+    background: var(--hffv-live-green);
+    box-shadow: 0 0 8px var(--hffv-live-green);
   }
 
   .overlay-actions {
@@ -95,7 +95,7 @@ export const cardStyles = css`
     height: 36px;
     border-radius: 50%;
     border: none;
-    background: var(--fdc-pill-bg);
+    background: var(--hffv-pill-bg);
     backdrop-filter: blur(8px);
     color: #fff;
     display: grid;
@@ -159,8 +159,8 @@ export const cardStyles = css`
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: var(--fdc-surface);
-    color: var(--fdc-text);
+    background: var(--hffv-surface);
+    color: var(--hffv-text);
     border: none;
     border-radius: 999px;
     padding: 8px 14px;
@@ -184,15 +184,15 @@ export const cardStyles = css`
     height: 38px;
     border-radius: 50%;
     border: none;
-    background: var(--fdc-surface);
-    color: var(--fdc-text);
+    background: var(--hffv-surface);
+    color: var(--hffv-text);
     display: grid;
     place-items: center;
     cursor: pointer;
   }
 
   .tool-btn.active {
-    background: var(--fdc-accent);
+    background: var(--hffv-accent);
     color: #121316;
   }
 
@@ -206,8 +206,8 @@ export const cardStyles = css`
   }
 
   .filter-chip {
-    background: var(--fdc-surface);
-    color: var(--fdc-text-muted);
+    background: var(--hffv-surface);
+    color: var(--hffv-text-muted);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 999px;
     padding: 5px 12px;
@@ -217,7 +217,7 @@ export const cardStyles = css`
   }
 
   .filter-chip.selected {
-    background: var(--fdc-accent);
+    background: var(--hffv-accent);
     color: #121316;
     border-color: transparent;
     font-weight: 600;
@@ -234,7 +234,7 @@ export const cardStyles = css`
   .day-header {
     font-size: 14px;
     font-weight: 600;
-    color: var(--fdc-text);
+    color: var(--hffv-text);
     margin: 14px 2px 8px;
   }
 
@@ -242,7 +242,7 @@ export const cardStyles = css`
     display: flex;
     align-items: center;
     gap: 12px;
-    background: var(--fdc-surface);
+    background: var(--hffv-surface);
     border-radius: 16px;
     padding: 8px;
     margin-bottom: 10px;
@@ -255,8 +255,8 @@ export const cardStyles = css`
   }
 
   .event-card.selected {
-    background: var(--fdc-surface-active);
-    color: var(--fdc-surface-active-text);
+    background: var(--hffv-surface-active);
+    color: var(--hffv-surface-active-text);
   }
 
   .event-thumb {
@@ -294,7 +294,7 @@ export const cardStyles = css`
 
   .event-sub {
     font-size: 12px;
-    color: var(--fdc-text-muted);
+    color: var(--hffv-text-muted);
     margin-top: 3px;
   }
 
@@ -345,7 +345,7 @@ export const cardStyles = css`
   }
 
   .primary-pill-btn.talking {
-    background: var(--fdc-live-green);
+    background: var(--hffv-live-green);
     color: #fff;
   }
 
@@ -365,7 +365,7 @@ export const cardStyles = css`
   /* Empty / Error states */
   .empty-state {
     text-align: center;
-    color: var(--fdc-text-muted);
+    color: var(--hffv-text-muted);
     padding: 36px 16px;
     font-size: 14px;
   }

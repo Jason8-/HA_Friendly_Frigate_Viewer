@@ -67,6 +67,8 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _clipCurrentTime = 0;
   @state() private _clipDuration = 0;
   @state() private _clipSeeking = false;
+  @state() private _isFullscreen = false;
+  @state() private _pseudoFullscreen = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -98,6 +100,16 @@ export class FrigateDoorbellCard extends LitElement {
     if (document.visibilityState === 'visible' && this._initialized && this._instanceId) {
       void this._loadEvents();
     }
+  };
+  private _onFullscreenChange = () => {
+    const fsEl = document.fullscreenElement ?? (this.shadowRoot as DocumentOrShadowRoot | null)?.fullscreenElement;
+    this._isFullscreen = Boolean(fsEl && (fsEl === this._videoStageEl || fsEl === this));
+    if (!this._isFullscreen) {
+      this._pseudoFullscreen = false;
+    }
+    const clamped = this._clampPan(this._panX, this._panY, this._zoomScale);
+    this._panX = clamped.x;
+    this._panY = clamped.y;
   };
 
   public static getConfigElement(): HTMLElement {
@@ -210,6 +222,7 @@ export class FrigateDoorbellCard extends LitElement {
   public connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+    document.addEventListener('fullscreenchange', this._onFullscreenChange);
     this._isWide = this.clientWidth >= 720;
     if (typeof ResizeObserver !== 'undefined') {
       this._resizeObserver = new ResizeObserver((entries) => {
@@ -231,6 +244,7 @@ export class FrigateDoorbellCard extends LitElement {
   public disconnectedCallback(): void {
     super.disconnectedCallback();
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    document.removeEventListener('fullscreenchange', this._onFullscreenChange);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
@@ -886,6 +900,36 @@ export class FrigateDoorbellCard extends LitElement {
     this._muted = !this._muted;
   }
 
+  private async _toggleFullscreen(): Promise<void> {
+    const stage = this._videoStageEl;
+    if (!stage) return;
+
+    if (this._isFullscreen || this._pseudoFullscreen) {
+      this._pseudoFullscreen = false;
+      if (document.fullscreenElement) {
+        try {
+          await document.exitFullscreen();
+        } catch {
+          // ignore exit errors
+        }
+      }
+      this._isFullscreen = false;
+      return;
+    }
+
+    if (typeof stage.requestFullscreen === 'function') {
+      try {
+        await stage.requestFullscreen();
+        this._isFullscreen = true;
+        return;
+      } catch {
+        // Fall back to CSS pseudo-fullscreen (e.g. iOS WebView)
+      }
+    }
+    this._pseudoFullscreen = true;
+    this._isFullscreen = true;
+  }
+
   private async _toggleRetain(event: FrigateEvent): Promise<void> {
     if (!this._instanceId) return;
     const nextRetain = !event.retain_indefinitely;
@@ -1194,7 +1238,7 @@ export class FrigateDoorbellCard extends LitElement {
       <ha-card
         class="${this._isWide ? 'wide' : ''} ${this._searchFocused ? 'search-focused' : ''} ${!isLive ? 'playing-clip' : ''}"
       >
-        <div class="video-stage">
+        <div class="video-stage ${this._pseudoFullscreen ? 'pseudo-fullscreen' : ''}">
           <div
             class="video-zoom-layer"
             style="transform: translate(${this._panX}px, ${this._panY}px) scale(${this._zoomScale});"
@@ -1317,6 +1361,17 @@ export class FrigateDoorbellCard extends LitElement {
                 title=${this._muted ? 'Unmute audio' : 'Mute audio'}
               >
                 <ha-icon icon=${this._muted ? 'mdi:volume-off' : 'mdi:volume-high'}></ha-icon>
+              </button>
+              <button
+                class="icon-pill-btn"
+                @click=${() => void this._toggleFullscreen()}
+                title=${this._isFullscreen || this._pseudoFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+              >
+                <ha-icon
+                  icon=${this._isFullscreen || this._pseudoFullscreen
+                    ? 'mdi:fullscreen-exit'
+                    : 'mdi:fullscreen'}
+                ></ha-icon>
               </button>
             </div>
           </div>

@@ -2,7 +2,7 @@ import { LitElement, css, html } from 'lit';
 import { customElement, property, state } from 'lit/decorators.js';
 import type { FrigateDoorbellCardConfig, HomeAssistant } from './types';
 
-@customElement('frigate-doorbell-card-editor')
+@customElement('ha-friendly-frigate-viewer_doorbell-card-editor')
 export class FrigateDoorbellCardEditor extends LitElement {
   @property({ attribute: false }) hass!: HomeAssistant;
   @state() private _config!: FrigateDoorbellCardConfig;

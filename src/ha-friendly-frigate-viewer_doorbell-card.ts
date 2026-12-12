@@ -58,6 +58,7 @@ export class FrigateDoorbellCard extends LitElement {
 
   private _webrtc: WebRtcSession | null = null;
   private _hls: Hls | null = null;
+  private _clipBlobUrl: string | null = null;
   private _unsubEvents: (() => Promise<void>) | null = null;
   private _initialized = false;
   private _aiCache = new Map<string, string>();
@@ -343,6 +344,31 @@ export class FrigateDoorbellCard extends LitElement {
       this._hls.destroy();
       this._hls = null;
     }
+    if (this._clipBlobUrl) {
+      URL.revokeObjectURL(this._clipBlobUrl);
+      this._clipBlobUrl = null;
+    }
+  }
+
+  private async _playAuthenticatedMp4(video: HTMLVideoElement, url: string): Promise<void> {
+    try {
+      const accessToken = this.hass?.auth?.data?.access_token;
+      const resp = await fetch(url, {
+        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+      });
+      if (!resp.ok) {
+        this._error = `Clip unavailable (HTTP ${resp.status}).`;
+        return;
+      }
+      const blob = await resp.blob();
+      if (this._clipBlobUrl) URL.revokeObjectURL(this._clipBlobUrl);
+      this._clipBlobUrl = URL.createObjectURL(blob);
+      video.src = this._clipBlobUrl;
+      video.load();
+      await video.play().catch(() => {});
+    } catch (err) {
+      this._error = `Failed to load clip: ${String(err)}`;
+    }
   }
 
   private async _attachClipPlayer(url: string, mimeType = ''): Promise<void> {
@@ -351,6 +377,7 @@ export class FrigateDoorbellCard extends LitElement {
     if (!video || !url) return;
 
     this._teardownClipPlayer();
+    this._error = null;
     const isHls =
       url.includes('.m3u8') || mimeType.toLowerCase().includes('mpegurl');
     const accessToken = this.hass?.auth?.data?.access_token;
@@ -378,14 +405,14 @@ export class FrigateDoorbellCard extends LitElement {
             const mp4Fallback = this.hass.hassUrl(
               `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(this._selectedEvent.id)}/clip.mp4`,
             );
-            if (url !== mp4Fallback) {
-              video.src = mp4Fallback;
-              video.load();
-              void video.play().catch(() => {});
-            }
+            void this._playAuthenticatedMp4(video, mp4Fallback);
+          } else {
+            this._error = `Playback error: ${data.details}`;
           }
         }
       });
+    } else if (url.includes('/clip.mp4')) {
+      await this._playAuthenticatedMp4(video, url);
     } else {
       video.src = url;
       video.load();

@@ -13,6 +13,8 @@ export class FdcCalendarSheet extends LitElement {
   @state() private _dragging = false;
 
   private _dragStartY = 0;
+  private _pointerActive = false;
+  private _dragCaptured = false;
 
   static styles = css`
     .backdrop {
@@ -171,25 +173,48 @@ export class FdcCalendarSheet extends LitElement {
   private _close() {
     this._dragOffsetY = 0;
     this._dragging = false;
+    this._pointerActive = false;
+    this._dragCaptured = false;
     this.dispatchEvent(new CustomEvent('close', { bubbles: true, composed: true }));
   }
 
   private _onPointerDown(e: PointerEvent) {
-    this._dragging = true;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button:not(.handle-bar)')) {
+      return;
+    }
+    this._pointerActive = true;
+    this._dragCaptured = false;
     this._dragStartY = e.clientY;
     this._dragOffsetY = 0;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   }
 
   private _onPointerMove(e: PointerEvent) {
-    if (!this._dragging) return;
-    this._dragOffsetY = Math.max(0, e.clientY - this._dragStartY);
+    if (!this._pointerActive) return;
+    const dy = Math.max(0, e.clientY - this._dragStartY);
+    if (!this._dragging && dy > 6) {
+      this._dragging = true;
+      if (!this._dragCaptured) {
+        this._dragCaptured = true;
+        try {
+          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore if pointer is no longer active
+        }
+      }
+    }
+    if (this._dragging) {
+      this._dragOffsetY = dy;
+    }
   }
 
   private _onPointerUp() {
-    if (!this._dragging) return;
+    if (!this._pointerActive) return;
+    this._pointerActive = false;
+    const wasDragging = this._dragging;
     this._dragging = false;
-    if (this._dragOffsetY > 80) {
+    this._dragCaptured = false;
+    if (wasDragging && this._dragOffsetY > 80) {
       this._close();
     } else {
       this._dragOffsetY = 0;

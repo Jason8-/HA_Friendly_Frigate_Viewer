@@ -40,6 +40,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _recordings: FrigateRecordingSegment[] = [];
   @state() private _activeDays: string[] = [];
   @state() private _selectedDate = ''; // YYYY-MM-DD (empty = recent / all)
+  @state() private _scrollDateLabel: string | null = null;
   @state() private _selectedEvent: FrigateEvent | null = null;
   @state() private _selectedRecording: RecordingSlot | null = null;
   @state() private _viewMode: TimelineViewMode = 'list';
@@ -217,6 +218,15 @@ export class FrigateDoorbellCard extends LitElement {
         this._switchToLive();
       }
       this._lastDoorbellState = entityState;
+    }
+
+    if (
+      changedProps.has('_events') ||
+      changedProps.has('_viewMode') ||
+      changedProps.has('_searchQuery') ||
+      changedProps.has('_selectedDate')
+    ) {
+      window.requestAnimationFrame(() => this._updateScrollDateLabel());
     }
   }
 
@@ -467,8 +477,37 @@ export class FrigateDoorbellCard extends LitElement {
 
   private _onFeedScroll(e: Event): void {
     const el = e.currentTarget as HTMLElement;
+    this._updateScrollDateLabel(el);
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
       void this._loadMoreEvents();
+    }
+  }
+
+  private _updateScrollDateLabel(feedEl?: HTMLElement): void {
+    const container =
+      feedEl ?? (this.shadowRoot?.querySelector('.feed-scroll') as HTMLElement | null);
+    if (!container) return;
+
+    const containerTop = container.getBoundingClientRect().top;
+    const rows: NodeListOf<Element> | Element[] =
+      this._viewMode === 'timeline'
+        ? (this.shadowRoot
+            ?.querySelector('hffv-timeline-view')
+            ?.shadowRoot?.querySelectorAll('.timeline-row[data-day]') ?? [])
+        : container.querySelectorAll('.event-card[data-day]');
+
+    let topDay: string | null = null;
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.height === 0) continue;
+      if (rect.bottom > containerTop) {
+        topDay = row.getAttribute('data-day');
+        break;
+      }
+    }
+
+    if (topDay !== this._scrollDateLabel) {
+      this._scrollDateLabel = topDay;
     }
   }
 
@@ -1086,6 +1125,7 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private _dateButtonLabel(): string {
+    if (this._scrollDateLabel) return this._scrollDateLabel;
     if (!this._selectedDate) return 'Today';
     const todayIso = new Date().toISOString().slice(0, 10);
     if (this._selectedDate === todayIso) return 'Today';
@@ -1144,6 +1184,7 @@ export class FrigateDoorbellCard extends LitElement {
         ${showHeader ? html`<div class="day-header">${group}</div>` : null}
         <div
           class="event-card ${isSelected ? 'selected' : ''}"
+          data-day=${group}
           @click=${() => void this._selectEvent(ev)}
         >
           <img class="event-thumb" src=${thumbUrl} alt=${ev.label} loading="lazy" />
@@ -1555,7 +1596,10 @@ export class FrigateDoorbellCard extends LitElement {
           @close=${() => (this._calendarOpen = false)}
           @date-selected=${(e: CustomEvent<{ date: string }>) => {
             this._selectedDate = e.detail.date;
+            this._scrollDateLabel = null;
             this._calendarOpen = false;
+            const feedEl = this.shadowRoot?.querySelector('.feed-scroll') as HTMLElement | null;
+            if (feedEl) feedEl.scrollTop = 0;
             void this._loadEvents();
           }}
         ></hffv-calendar-sheet>

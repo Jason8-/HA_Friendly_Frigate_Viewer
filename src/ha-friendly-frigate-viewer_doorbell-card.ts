@@ -49,7 +49,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _talking = false;
   @state() private _clipTimeLabel = '';
   @state() private _error: string | null = null;
-  @state() private _aiLoadingId: string | null = null;
+  @state() private _aiStatus: Record<string, 'loading' | 'success' | 'error'> = {};
   @state() private _webrtcConnected = false;
   @state() private _twoWaySupported = false;
 
@@ -520,22 +520,57 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
-  private async _describeEvent(event: FrigateEvent): Promise<void> {
+  private async _describeEvent(event: FrigateEvent, force = false): Promise<void> {
     if (!this._config.ai_provider || this._config.ai_provider === 'none') return;
-    this._aiLoadingId = event.id;
-    const desc = await describeEventWithAi(
-      this.hass,
-      event,
-      this._config.ai_provider,
-      this._config.ai_entity,
-      this._config.ai_prompt,
-    );
-    this._aiLoadingId = null;
+    this._aiStatus = { ...this._aiStatus, [event.id]: 'loading' };
+
+    let desc: string | null = null;
+    try {
+      // If using Frigate GenAI, refresh events first to pick up any server-side description
+      if (this._config.ai_provider === 'frigate_genai' && force && this._instanceId) {
+        const cameraName =
+          this._config.frigate_camera_name ||
+          inferFrigateCameraName(this._config.camera_entity, this.hass);
+        const refreshed = await fetchFrigateEvents(this.hass, {
+          instanceId: this._instanceId,
+          camera: cameraName,
+          after: Math.floor(event.start_time) - 1,
+          before: Math.floor(event.start_time) + 2,
+          limit: 5,
+        });
+        const match = refreshed.find((r) => r.id === event.id);
+        if (match?.data?.description) {
+          event.data = match.data;
+        }
+      }
+
+      desc = await describeEventWithAi(
+        this.hass,
+        event,
+        this._config.ai_provider,
+        this._config.ai_entity,
+        this._config.ai_prompt,
+        force,
+      );
+    } catch {
+      desc = null;
+    }
+
     if (desc) {
       this._aiCache.set(event.id, desc);
       event._aiDescription = desc;
-      this.requestUpdate();
+      this._aiStatus = { ...this._aiStatus, [event.id]: 'success' };
+    } else {
+      this._aiStatus = { ...this._aiStatus, [event.id]: 'error' };
     }
+
+    this.requestUpdate();
+
+    window.setTimeout(() => {
+      const next = { ...this._aiStatus };
+      delete next[event.id];
+      this._aiStatus = next;
+    }, 5000);
   }
 
   private _formatDayHeader(epochSec: number): string {
@@ -614,18 +649,39 @@ export class FrigateDoorbellCard extends LitElement {
                   ></ha-icon>
                 </button>
                 ${this._config.ai_provider && this._config.ai_provider !== 'none'
-                  ? html`
-                      <button
-                        class="event-more-btn"
-                        title="Regenerate AI description"
-                        @click=${(e: Event) => {
-                          e.stopPropagation();
-                          void this._describeEvent(ev);
-                        }}
-                      >
-                        ${this._aiLoadingId === ev.id ? '…' : '✨'}
-                      </button>
-                    `
+                  ? (() => {
+                      const st = this._aiStatus[ev.id];
+                      const icon =
+                        st === 'loading'
+                          ? 'mdi:loading'
+                          : st === 'success'
+                            ? 'mdi:check'
+                            : st === 'error'
+                              ? 'mdi:close'
+                              : '';
+                      return html`
+                        <button
+                          class="event-more-btn ${st === 'success' ? 'success' : ''} ${st === 'error' ? 'error' : ''}"
+                          title=${this._config.ai_provider === 'frigate_genai'
+                            ? 'Refresh Frigate GenAI description'
+                            : 'Regenerate AI description'}
+                          @click=${(e: Event) => {
+                            e.stopPropagation();
+                            if (st !== 'loading') {
+                              void this._describeEvent(ev, true);
+                            }
+                          }}
+                        >
+                          ${icon
+                            ? html`<ha-icon
+                                icon=${icon}
+                                class=${st === 'loading' ? 'spin' : ''}
+                                style="--mdc-icon-size: 18px;"
+                              ></ha-icon>`
+                            : '✨'}
+                        </button>
+                      `;
+                    })()
                   : null}
               `
             : null}

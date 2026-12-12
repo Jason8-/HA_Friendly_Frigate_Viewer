@@ -57,15 +57,29 @@ export async function startWebRtcStream(
     direction: enableTwoWayAudio ? 'sendrecv' : 'recvonly',
   });
 
-  const remoteStream = new MediaStream();
+  const tracks: MediaStreamTrack[] = [];
   pc.ontrack = (event) => {
-    remoteStream.addTrack(event.track);
-    if (videoEl.srcObject !== remoteStream) {
-      videoEl.srcObject = remoteStream;
+    const receiver = event.receiver as RTCRtpReceiver & {
+      playoutDelayHint?: number;
+      jitterBufferTarget?: number;
+    };
+    if (receiver) {
+      if ('playoutDelayHint' in receiver) {
+        receiver.playoutDelayHint = 0;
+      }
+      if ('jitterBufferTarget' in receiver) {
+        receiver.jitterBufferTarget = 0;
+      }
     }
-    void videoEl.play().catch(() => {
-      // Autoplay may be blocked until user interaction if unmuted
-    });
+    if (!tracks.includes(event.track)) {
+      tracks.push(event.track);
+    }
+    videoEl.srcObject = new MediaStream(tracks);
+    if (videoEl.paused) {
+      void videoEl.play().catch(() => {
+        // Autoplay may be blocked until user interaction if unmuted
+      });
+    }
   };
 
   let sessionId = '';
@@ -201,6 +215,9 @@ export async function startWebRtcStream(
       ws?.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
     };
 
+    let remoteDescSet = false;
+    const queuedRemoteCandidates: string[] = [];
+
     ws.onmessage = async (event) => {
       const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
       if (msg.type === 'webrtc/answer' && msg.value) {
@@ -225,7 +242,19 @@ export async function startWebRtcStream(
         );
         onTwoWayAudioSupport?.(supportsTwoWayAudio);
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
+        remoteDescSet = true;
+        for (const cand of queuedRemoteCandidates.splice(0)) {
+          try {
+            await pc.addIceCandidate({ candidate: cand, sdpMid: '0' });
+          } catch {
+            // Ignore malformed ICE candidate
+          }
+        }
       } else if (msg.type === 'webrtc/candidate' && msg.value) {
+        if (!remoteDescSet) {
+          queuedRemoteCandidates.push(msg.value);
+          return;
+        }
         try {
           await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
         } catch {

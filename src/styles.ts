@@ -27,8 +27,8 @@ export const cardStyles = css`
     position: relative;
     display: flex;
     flex-direction: column;
-    height: var(--hffv-card-height, calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-    min-height: 480px;
+    height: var(--hffv-card-height, calc(100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    min-height: 460px;
   }
 
   .history-pane {
@@ -37,30 +37,6 @@ export const cardStyles = css`
     flex: 1;
     min-height: 0;
     min-width: 0;
-  }
-
-  @container (min-width: 720px) {
-    ha-card {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 390px;
-      grid-template-rows: 1fr;
-      height: var(--hffv-card-height, calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-    }
-
-    .video-stage {
-      height: 100%;
-      max-height: 100%;
-      aspect-ratio: auto;
-    }
-
-    .history-pane {
-      height: 100%;
-      border-left: 1px solid rgba(255, 255, 255, 0.08);
-    }
-
-    .floating-controls {
-      left: calc((100% - 390px) / 2);
-    }
   }
 
   /* Video Stage */
@@ -410,5 +386,30 @@ export const cardStyles = css`
     padding: 8px 14px;
     font-size: 12px;
     text-align: center;
+  }
+
+  /* Desktop / wide container split layout (placed after base rules to win cascade) */
+  @container (min-width: 720px) {
+    ha-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 390px;
+      grid-template-rows: 1fr;
+      height: var(--hffv-card-height, calc(100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    }
+
+    .video-stage {
+      height: 100%;
+      max-height: 100%;
+      aspect-ratio: auto;
+    }
+
+    .history-pane {
+      height: 100%;
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .floating-controls {
+      left: calc((100% - 390px) / 2);
+    }
   }
 `;

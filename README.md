@@ -23,15 +23,21 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 ---
 
 ## Installation (HACS)
-1. Open **HACS** in Home Assistant → **Frontend** → **⋮** (top right) → **Custom repositories**.
-2. Add `https://github.com/Jason8-/HA_Friendly_Frigate_Viewer` with category **Dashboard** (Lovelace).
-3. Install **HA Friendly Frigate Viewer** and reload your browser.
-4. Add a new card to any dashboard, search for **HA Friendly Frigate Viewer: Doorbell Card** (or `custom:ha-friendly-frigate-viewer_doorbell-card`), and use the visual Setup Wizard.
+1. Click the quick-install button below (or open **HACS** → **Frontend** → **⋮** → **Custom repositories** and add `https://github.com/Jason8-/HA_Friendly_Frigate_Viewer` with category **Dashboard**):
+
+   [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Jason8-&repository=HA_Friendly_Frigate_Viewer&category=plugin)
+
+2. Install **HA Friendly Frigate Viewer** and reload your browser.
+3. Add a new card to any dashboard, search for **HA Friendly Frigate Viewer: Doorbell Card** (or `custom:ha-friendly-frigate-viewer_doorbell-card`), and use the visual Setup Wizard.
 
 ---
 
 ## Doorbell Phone Notifications (Blueprint)
-Import [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) in Home Assistant (**Settings → Automations & Scenes → Blueprints → Import Blueprint**):
+Click the button below to import [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) directly into Home Assistant:
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA_Friendly_Frigate_Viewer%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fha-friendly-frigate-viewer_doorbell-call.yaml)
+
+Or import manually via **Settings → Automations & Scenes → Blueprints → Import Blueprint**:
 ```
 https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml
 ```

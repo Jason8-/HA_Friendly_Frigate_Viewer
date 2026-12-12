@@ -20,13 +20,12 @@ blueprint:
         entity:
           domain:
             - camera
-    notify_targets:
-      name: Phone Notification Services
-      description: >
-        Notify action(s) to send the doorbell alert to (e.g. notify.mobile_app_pixel,
-        or notify.all_phones).
+    notify_devices:
+      name: Phones to Notify
+      description: Select one or more Home Assistant Companion App phones to alert.
       selector:
-        text:
+        device:
+          integration: mobile_app
           multiple: true
     dashboard_path:
       name: Doorbell Dashboard Path
@@ -56,13 +55,13 @@ trigger:
 
 action:
   - variables:
-      targets: !input notify_targets
+      devices: !input notify_devices
       cam: !input camera_entity
       path: !input dashboard_path
   - repeat:
-      for_each: "{{ targets }}"
+      for_each: "{{ devices }}"
       sequence:
-        - action: "{{ repeat.item }}"
+        - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
           data:
             title: "Doorbell Ringing"
             message: "Someone is at the door. Tap to open live view & talk."

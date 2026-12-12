@@ -3,6 +3,7 @@ import { customElement, property, state } from 'lit/decorators.js';
 
 @customElement('hffv-calendar-sheet')
 export class FdcCalendarSheet extends LitElement {
+  @property({ type: Boolean, reflect: true }) wide = false;
   @property({ type: Boolean }) open = false;
   @property({ type: String }) selectedDate = ''; // YYYY-MM-DD
   @property({ type: Array }) activeDays: string[] = [];
@@ -24,6 +25,12 @@ export class FdcCalendarSheet extends LitElement {
       z-index: 20;
       display: flex;
       align-items: flex-end;
+    }
+
+    :host([wide]) .backdrop {
+      left: auto;
+      width: 390px;
+      max-width: 100%;
     }
 
     .sheet {
@@ -104,7 +111,10 @@ export class FdcCalendarSheet extends LitElement {
     }
 
     .day-cell {
+      width: 38px;
       height: 38px;
+      padding: 0;
+      margin: 0 auto;
       border-radius: 50%;
       border: none;
       background: transparent;

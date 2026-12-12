@@ -3,6 +3,7 @@ import { css } from 'lit';
 export const cardStyles = css`
   :host {
     display: block;
+    height: 100%;
     --hffv-bg: #121316;
     --hffv-surface: #1e2025;
     --hffv-surface-active: #d3d5da;
@@ -25,8 +26,8 @@ export const cardStyles = css`
     position: relative;
     display: flex;
     flex-direction: column;
-    height: 680px;
-    max-height: 85vh;
+    height: var(--hffv-card-height, calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    min-height: 480px;
     container-type: inline-size;
   }
 
@@ -43,7 +44,7 @@ export const cardStyles = css`
       display: grid;
       grid-template-columns: minmax(0, 1fr) 390px;
       grid-template-rows: 1fr;
-      height: 620px;
+      height: var(--hffv-card-height, calc(100dvh - 76px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
     }
 
     .video-stage {

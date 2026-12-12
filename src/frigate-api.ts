@@ -200,12 +200,12 @@ export function getEventClipUrl(
   eventId: string,
 ): string {
   return hass.hassUrl(
-    `/api/frigate/${encodeURIComponent(instanceId)}/notifications/${encodeURIComponent(eventId)}/clip.mp4`,
+    `/api/frigate/${encodeURIComponent(instanceId)}/vod/event/${encodeURIComponent(eventId)}/index.m3u8`,
   );
 }
 
 /**
- * Build an authenticated URL for a continuous recording segment.
+ * Build an authenticated HLS VOD URL for a continuous recording segment.
  */
 export function getRecordingClipUrl(
   hass: HomeAssistant,
@@ -215,7 +215,7 @@ export function getRecordingClipUrl(
   endTime: number,
 ): string {
   return hass.hassUrl(
-    `/api/frigate/${encodeURIComponent(instanceId)}/recording/${encodeURIComponent(camera)}/start/${Math.floor(startTime)}/end/${Math.floor(endTime)}`,
+    `/api/frigate/${encodeURIComponent(instanceId)}/vod/${encodeURIComponent(camera)}/start/${Math.floor(startTime)}/end/${Math.floor(endTime)}/index.m3u8`,
   );
 }
 

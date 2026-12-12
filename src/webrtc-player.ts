@@ -129,32 +129,41 @@ export async function startWebRtcStream(
     );
   };
 
-  let wsUrl: string | null = null;
+  const wsUrls: string[] = [];
   const cleanGo2rtc = go2rtcUrl?.trim().replace(/\/+$/, '');
   if (cleanGo2rtc && /^https?:/i.test(cleanGo2rtc) && streamName) {
     const resolved = new URL(`${cleanGo2rtc}/api/ws?src=${encodeURIComponent(streamName)}`);
     resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrl = resolved.toString();
+    wsUrls.push(resolved.toString());
   } else if (instanceId && streamName) {
-    try {
-      const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/webrtc/api/ws`;
-      const signed = await hass.callWS<{ path: string }>({
-        type: 'auth/sign_path',
-        path: basePath,
-      });
-      const sep = signed.path.includes('?') ? '&' : '?';
-      const resolved = new URL(
-        hass.hassUrl(`${signed.path}${sep}src=${encodeURIComponent(streamName)}`),
-        window.location.origin,
-      );
-      resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-      wsUrl = resolved.toString();
-    } catch {
-      wsUrl = null;
+    for (const proxyRoute of ['go2rtc/ws/api/ws', 'webrtc/api/ws']) {
+      try {
+        const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}`;
+        const signed = await hass.callWS<{ path: string }>({
+          type: 'auth/sign_path',
+          path: basePath,
+        });
+        const sep = signed.path.includes('?') ? '&' : '?';
+        const resolved = new URL(
+          hass.hassUrl(`${signed.path}${sep}src=${encodeURIComponent(streamName)}`),
+          window.location.origin,
+        );
+        resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsUrls.push(resolved.toString());
+      } catch {
+        // Skip failed sign_path
+      }
     }
   }
 
-  if (wsUrl) {
+  const connectWsAt = (index: number) => {
+    if (closed) return;
+    if (index >= wsUrls.length) {
+      void startHaNativeWebRtc();
+      return;
+    }
+
+    const wsUrl = wsUrls[index];
     ws = new WebSocket(wsUrl);
 
     pc.onicecandidate = (event) => {
@@ -178,24 +187,37 @@ export async function startWebRtcStream(
       if (msg.type === 'webrtc/answer' && msg.value) {
         answered = true;
         supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.value);
+        console.info(
+          '[ha-friendly-frigate-viewer] WebRTC connected via go2rtc proxy; twoWayAudio=',
+          supportsTwoWayAudio,
+        );
         onTwoWayAudioSupport?.(supportsTwoWayAudio);
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
       } else if (msg.type === 'webrtc/candidate' && msg.value) {
-        await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
+        try {
+          await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
+        } catch {
+          // Ignore malformed/end-of-candidates ICE messages
+        }
       }
     };
 
-    const fallback = () => {
-      if (!answered && !closed) {
-        if (ws) {
-          ws.close();
-          ws = null;
-        }
-        void startHaNativeWebRtc();
+    let advanced = false;
+    const tryNext = () => {
+      if (answered || closed || advanced) return;
+      advanced = true;
+      if (ws) {
+        ws.close();
+        ws = null;
       }
+      connectWsAt(index + 1);
     };
-    ws.onerror = fallback;
-    ws.onclose = fallback;
+    ws.onerror = tryNext;
+    ws.onclose = tryNext;
+  };
+
+  if (wsUrls.length > 0) {
+    connectWsAt(0);
   } else {
     await startHaNativeWebRtc();
   }
@@ -229,7 +251,9 @@ export async function startWebRtcStream(
       return false;
     } else {
       if (localAudioTrack) {
-        localAudioTrack.enabled = false;
+        localAudioTrack.stop();
+        localAudioTrack = null;
+        await audioSender.replaceTrack(null);
       }
       return false;
     }

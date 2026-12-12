@@ -51,6 +51,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _error: string | null = null;
   @state() private _aiLoadingId: string | null = null;
   @state() private _webrtcConnected = false;
+  @state() private _twoWaySupported = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -282,18 +283,23 @@ export class FrigateDoorbellCard extends LitElement {
     if (this._selectedEvent || this._selectedRecording || !this._liveVideoEl) return;
     await this._teardownLiveStream();
     this._webrtcConnected = false;
+    this._twoWaySupported = false;
     try {
       this._webrtc = await startWebRtcStream(
         this.hass,
         this._config.camera_entity,
         this._liveVideoEl,
         this._config.two_way_audio ?? true,
+        (supported) => {
+          this._twoWaySupported = supported;
+        },
       );
       this._liveVideoEl.onloadeddata = () => {
         this._webrtcConnected = true;
       };
     } catch (err) {
       this._webrtcConnected = false;
+      this._twoWaySupported = false;
       console.warn('[ha-friendly-frigate-viewer] WebRTC stream unavailable, using fallback:', err);
     }
   }
@@ -304,6 +310,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._webrtc = null;
     }
     this._webrtcConnected = false;
+    this._twoWaySupported = false;
     this._talking = false;
   }
 
@@ -669,7 +676,9 @@ export class FrigateDoorbellCard extends LitElement {
 
         <div class="floating-controls">
           ${isLive
-            ? this._config.two_way_audio !== false
+            ? this._config.two_way_audio !== false &&
+              this._webrtcConnected &&
+              this._twoWaySupported
               ? html`
                   <button
                     class="primary-pill-btn ${this._talking ? 'talking' : ''}"

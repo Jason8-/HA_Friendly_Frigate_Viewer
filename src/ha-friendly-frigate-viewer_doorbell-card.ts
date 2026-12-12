@@ -72,6 +72,8 @@ export class FrigateDoorbellCard extends LitElement {
   private _aiCache = new Map<string, string>();
   private _aiQueueRunning = false;
   private _lastDoorbellState = '';
+  private _errorTimer: number | null = null;
+  private _retryTimer: number | null = null;
   private _onVisibilityChange = () => {
     if (document.visibilityState === 'visible' && this._initialized && this._instanceId) {
       void this._loadEvents();
@@ -193,6 +195,11 @@ export class FrigateDoorbellCard extends LitElement {
   public disconnectedCallback(): void {
     super.disconnectedCallback();
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    this._clearError();
+    if (this._retryTimer !== null) {
+      window.clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
     void this._teardownLiveStream();
     this._teardownClipPlayer();
     if (this._unsubEvents) {
@@ -261,6 +268,24 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  private _clearError(): void {
+    if (this._errorTimer !== null) {
+      window.clearTimeout(this._errorTimer);
+      this._errorTimer = null;
+    }
+    if (this._error !== null) {
+      this._error = null;
+    }
+  }
+
+  private _scheduleError(msg: string, delayMs = 10000): void {
+    if (this._errorTimer !== null) return;
+    this._errorTimer = window.setTimeout(() => {
+      this._errorTimer = null;
+      this._error = msg;
+    }, delayMs);
+  }
+
   private _persistEventsCache(): void {
     if (this._selectedDate || this._selectedLabel) return;
     try {
@@ -319,6 +344,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._recordings = recordings;
       this._hasMoreEvents = events.length >= (this._config.max_events ?? 50);
       this._initialLoading = false;
+      this._clearError();
       this._persistEventsCache();
       void this._prepopulateAiDescriptions();
     } catch (err) {
@@ -326,7 +352,15 @@ export class FrigateDoorbellCard extends LitElement {
       const msg =
         (err as { message?: string })?.message ??
         (typeof err === 'string' ? err : JSON.stringify(err));
-      this._error = `Failed to load Frigate events: ${msg}`;
+      this._scheduleError(`Failed to load Frigate events: ${msg}`, 10000);
+      if (this._retryTimer === null && this.isConnected) {
+        this._retryTimer = window.setTimeout(() => {
+          this._retryTimer = null;
+          if (this.isConnected && document.visibilityState === 'visible') {
+            void this._loadEvents();
+          }
+        }, 2000);
+      }
     }
   }
 

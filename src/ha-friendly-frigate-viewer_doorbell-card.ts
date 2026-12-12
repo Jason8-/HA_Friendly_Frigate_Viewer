@@ -75,6 +75,7 @@ export class FrigateDoorbellCard extends LitElement {
     return {
       type: 'custom:ha-friendly-frigate-viewer_doorbell-card',
       camera_entity: firstCamera,
+      fill_height: true,
       two_way_audio: true,
       talk_mode: 'toggle',
       default_muted: true,
@@ -89,6 +90,7 @@ export class FrigateDoorbellCard extends LitElement {
       throw new Error('Please configure a camera_entity in the card setup.');
     }
     this._config = {
+      fill_height: true,
       two_way_audio: true,
       talk_mode: 'toggle',
       default_muted: true,
@@ -102,6 +104,11 @@ export class FrigateDoorbellCard extends LitElement {
     this._viewMode = this._config.default_view ?? 'list';
     if (this._config.aspect_ratio) {
       this.style.setProperty('--hffv-aspect', this._config.aspect_ratio);
+    }
+    if (this._config.fill_height === false) {
+      this.style.setProperty('--hffv-card-height', '680px');
+    } else {
+      this.style.removeProperty('--hffv-card-height');
     }
   }
 

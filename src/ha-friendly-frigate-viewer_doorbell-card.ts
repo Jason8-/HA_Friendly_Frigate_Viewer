@@ -50,6 +50,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _clipTimeLabel = '';
   @state() private _error: string | null = null;
   @state() private _aiLoadingId: string | null = null;
+  @state() private _webrtcConnected = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -152,7 +153,8 @@ export class FrigateDoorbellCard extends LitElement {
     }
 
     const instanceId =
-      this._config.frigate_instance_id || (await discoverFrigateInstanceId(this.hass));
+      this._config.frigate_instance_id ||
+      (await discoverFrigateInstanceId(this.hass, this._config.camera_entity));
 
     if (!instanceId) {
       this._error = 'No Frigate integration instance found in Home Assistant.';
@@ -188,7 +190,8 @@ export class FrigateDoorbellCard extends LitElement {
   private async _loadEvents(): Promise<void> {
     if (!this._instanceId) return;
     const cameraName =
-      this._config.frigate_camera_name || inferFrigateCameraName(this._config.camera_entity);
+      this._config.frigate_camera_name ||
+      inferFrigateCameraName(this._config.camera_entity, this.hass);
 
     let after: number | undefined;
     let before: number | undefined;
@@ -229,7 +232,10 @@ export class FrigateDoorbellCard extends LitElement {
       this._recordings = recordings;
       void this._prepopulateAiDescriptions();
     } catch (err) {
-      this._error = `Failed to load Frigate events: ${String(err)}`;
+      const msg =
+        (err as { message?: string })?.message ??
+        (typeof err === 'string' ? err : JSON.stringify(err));
+      this._error = `Failed to load Frigate events: ${msg}`;
     }
   }
 
@@ -275,6 +281,7 @@ export class FrigateDoorbellCard extends LitElement {
   private async _ensureLiveStream(): Promise<void> {
     if (this._selectedEvent || this._selectedRecording || !this._liveVideoEl) return;
     await this._teardownLiveStream();
+    this._webrtcConnected = false;
     try {
       this._webrtc = await startWebRtcStream(
         this.hass,
@@ -282,8 +289,12 @@ export class FrigateDoorbellCard extends LitElement {
         this._liveVideoEl,
         this._config.two_way_audio ?? true,
       );
+      this._liveVideoEl.onloadeddata = () => {
+        this._webrtcConnected = true;
+      };
     } catch (err) {
-      console.warn('[ha-friendly-frigate-viewer] WebRTC stream unavailable:', err);
+      this._webrtcConnected = false;
+      console.warn('[ha-friendly-frigate-viewer] WebRTC stream unavailable, using fallback:', err);
     }
   }
 
@@ -292,6 +303,7 @@ export class FrigateDoorbellCard extends LitElement {
       await this._webrtc.close();
       this._webrtc = null;
     }
+    this._webrtcConnected = false;
     this._talking = false;
   }
 
@@ -502,7 +514,15 @@ export class FrigateDoorbellCard extends LitElement {
 
     const isLive = this._selectedEvent === null && this._selectedRecording === null;
     const cameraName =
-      this._config.frigate_camera_name || inferFrigateCameraName(this._config.camera_entity);
+      this._config.frigate_camera_name ||
+      inferFrigateCameraName(this._config.camera_entity, this.hass);
+    const camAttrs = this.hass?.states[this._config.camera_entity]?.attributes;
+    const accessToken = typeof camAttrs?.access_token === 'string' ? camAttrs.access_token : '';
+    const fallbackStreamUrl = accessToken
+      ? this.hass.hassUrl(
+          `/api/camera_proxy_stream/${encodeURIComponent(this._config.camera_entity)}?token=${encodeURIComponent(accessToken)}`,
+        )
+      : '';
 
     let clipUrl = '';
     if (this._instanceId) {
@@ -525,12 +545,18 @@ export class FrigateDoorbellCard extends LitElement {
       <ha-card>
         <div class="video-stage">
           ${isLive
-            ? html`<video
-                id="live-video"
-                autoplay
-                playsinline
-                .muted=${this._muted}
-              ></video>`
+            ? html`
+                <video
+                  id="live-video"
+                  autoplay
+                  playsinline
+                  .muted=${this._muted}
+                  style=${this._webrtcConnected ? '' : 'display:none'}
+                ></video>
+                ${!this._webrtcConnected && fallbackStreamUrl
+                  ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
+                  : null}
+              `
             : html`<video
                 id="clip-video"
                 src=${clipUrl}

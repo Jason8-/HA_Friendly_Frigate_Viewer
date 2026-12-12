@@ -61,6 +61,7 @@ export class FrigateDoorbellCard extends LitElement {
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
+  @query('.search-input') private _searchInputEl?: HTMLInputElement;
 
   private _webrtc: WebRtcSession | null = null;
   private _hls: Hls | null = null;
@@ -1028,7 +1029,11 @@ export class FrigateDoorbellCard extends LitElement {
                 title="Search events"
                 @click=${() => {
                   this._showSearch = !this._showSearch;
-                  if (!this._showSearch) this._searchQuery = '';
+                  if (this._showSearch) {
+                    void this.updateComplete.then(() => this._searchInputEl?.focus());
+                  } else {
+                    this._searchQuery = '';
+                  }
                 }}
               >
                 <ha-icon icon="mdi:magnify" style="--mdc-icon-size: 20px;"></ha-icon>

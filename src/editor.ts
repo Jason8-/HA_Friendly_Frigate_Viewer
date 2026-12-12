@@ -103,6 +103,10 @@ export class FrigateDoorbellCardEditor extends LitElement {
         selector: { boolean: {} },
       },
       {
+        name: 'clip_idle_return_seconds',
+        selector: { number: { min: 0, max: 600, step: 5, mode: 'box' } },
+      },
+      {
         name: 'default_view',
         selector: {
           select: {
@@ -169,6 +173,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       two_way_audio: 'Enable Two-Way Audio (WebRTC / HTTPS required)',
       talk_mode: 'Talk Button Behavior',
       default_muted: 'Start Live Feed Muted',
+      clip_idle_return_seconds: 'Return to Live After Clip Ends (Seconds, 0 = Off)',
       default_view: 'Default History View',
       ai_provider: 'Generative AI Descriptions',
       ai_entity: 'Home Assistant AI / Conversation Entity',

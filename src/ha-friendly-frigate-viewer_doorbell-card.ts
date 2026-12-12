@@ -343,6 +343,13 @@ export class FrigateDoorbellCard extends LitElement {
     this._clipProgress = 0;
     this._clipTimeLabel = new Date(event.start_time * 1000).toLocaleTimeString();
 
+    void this.updateComplete.then(() => {
+      if (this._clipVideoEl) {
+        this._clipVideoEl.load();
+        void this._clipVideoEl.play().catch(() => {});
+      }
+    });
+
     if (
       this._config.ai_provider &&
       this._config.ai_provider !== 'none' &&
@@ -601,11 +608,12 @@ export class FrigateDoorbellCard extends LitElement {
             : html`<video
                 id="clip-video"
                 src=${clipUrl}
+                controls
                 autoplay
                 playsinline
+                preload="auto"
                 .muted=${this._muted}
                 @timeupdate=${this._onClipTimeUpdate}
-                @ended=${this._switchToLive}
               ></video>`}
 
           <div class="top-overlay">

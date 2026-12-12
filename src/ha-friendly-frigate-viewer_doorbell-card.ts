@@ -60,10 +60,14 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _hasMoreEvents = true;
   @state() private _initialLoading = true;
   @state() private _isWide = false;
+  @state() private _zoomScale = 1;
+  @state() private _panX = 0;
+  @state() private _panY = 0;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
   @query('.search-input') private _searchInputEl?: HTMLInputElement;
+  @query('.video-stage') private _videoStageEl?: HTMLElement;
 
   private _webrtc: WebRtcSession | null = null;
   private _hls: Hls | null = null;
@@ -76,6 +80,14 @@ export class FrigateDoorbellCard extends LitElement {
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
   private _resizeObserver: ResizeObserver | null = null;
+  private _activePointers = new Map<number, { x: number; y: number }>();
+  private _pinchStartDist = 0;
+  private _pinchStartScale = 1;
+  private _panStartX = 0;
+  private _panStartY = 0;
+  private _panOriginX = 0;
+  private _panOriginY = 0;
+  private _lastTapTime = 0;
   private _onVisibilityChange = () => {
     if (document.visibilityState === 'visible' && this._initialized && this._instanceId) {
       void this._loadEvents();
@@ -603,6 +615,7 @@ export class FrigateDoorbellCard extends LitElement {
   private async _selectEvent(event: FrigateEvent): Promise<void> {
     this._searchInputEl?.blur();
     this._searchFocused = false;
+    this._resetZoom();
     await this._teardownLiveStream();
     this._teardownClipPlayer();
     this._selectedRecording = null;
@@ -635,6 +648,7 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private async _selectRecordingSlot(slot: RecordingSlot): Promise<void> {
+    this._resetZoom();
     await this._teardownLiveStream();
     this._teardownClipPlayer();
     this._selectedEvent = null;
@@ -657,9 +671,101 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private _switchToLive(): void {
+    this._resetZoom();
     this._teardownClipPlayer();
     this._selectedEvent = null;
     this._selectedRecording = null;
+  }
+
+  private _resetZoom(): void {
+    this._zoomScale = 1;
+    this._panX = 0;
+    this._panY = 0;
+    this._activePointers.clear();
+  }
+
+  private _clampPan(x: number, y: number, scale: number): { x: number; y: number } {
+    const stage = this._videoStageEl;
+    if (!stage || scale <= 1) return { x: 0, y: 0 };
+    const maxX = ((scale - 1) * stage.clientWidth) / 2;
+    const maxY = ((scale - 1) * stage.clientHeight) / 2;
+    return {
+      x: Math.max(-maxX, Math.min(maxX, x)),
+      y: Math.max(-maxY, Math.min(maxY, y)),
+    };
+  }
+
+  private _onVideoPointerDown(e: PointerEvent): void {
+    this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (this._activePointers.size === 1) {
+      const now = Date.now();
+      if (now - this._lastTapTime < 280) {
+        this._lastTapTime = 0;
+        if (this._zoomScale > 1.05) {
+          this._resetZoom();
+        } else {
+          this._zoomScale = 2;
+        }
+        return;
+      }
+      this._lastTapTime = now;
+      this._panStartX = e.clientX;
+      this._panStartY = e.clientY;
+      this._panOriginX = this._panX;
+      this._panOriginY = this._panY;
+    } else if (this._activePointers.size === 2) {
+      const [p1, p2] = Array.from(this._activePointers.values());
+      this._pinchStartDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      this._pinchStartScale = this._zoomScale;
+    }
+  }
+
+  private _onVideoPointerMove(e: PointerEvent): void {
+    if (!this._activePointers.has(e.pointerId)) return;
+    this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (this._activePointers.size === 2 && this._pinchStartDist > 0) {
+      const [p1, p2] = Array.from(this._activePointers.values());
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const nextScale = Math.max(1, Math.min(5, this._pinchStartScale * (dist / this._pinchStartDist)));
+      this._zoomScale = nextScale;
+      const clamped = this._clampPan(this._panX, this._panY, nextScale);
+      this._panX = clamped.x;
+      this._panY = clamped.y;
+    } else if (this._activePointers.size === 1 && this._zoomScale > 1.01) {
+      const dx = e.clientX - this._panStartX;
+      const dy = e.clientY - this._panStartY;
+      const clamped = this._clampPan(this._panOriginX + dx, this._panOriginY + dy, this._zoomScale);
+      this._panX = clamped.x;
+      this._panY = clamped.y;
+    }
+  }
+
+  private _onVideoPointerUp(e: PointerEvent): void {
+    this._activePointers.delete(e.pointerId);
+    if (this._activePointers.size === 1) {
+      const remaining = Array.from(this._activePointers.values())[0];
+      this._panStartX = remaining.x;
+      this._panStartY = remaining.y;
+      this._panOriginX = this._panX;
+      this._panOriginY = this._panY;
+    }
+    if (this._zoomScale <= 1.02) {
+      this._zoomScale = 1;
+      this._panX = 0;
+      this._panY = 0;
+    }
+  }
+
+  private _onVideoWheel(e: WheelEvent): void {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const nextScale = Math.max(1, Math.min(5, this._zoomScale * factor));
+    this._zoomScale = nextScale <= 1.02 ? 1 : nextScale;
+    const clamped = this._clampPan(this._panX, this._panY, this._zoomScale);
+    this._panX = clamped.x;
+    this._panY = clamped.y;
   }
 
   private async _setTalking(enabled: boolean): Promise<void> {
@@ -997,38 +1103,48 @@ export class FrigateDoorbellCard extends LitElement {
     return html`
       <ha-card class="${this._isWide ? 'wide' : ''} ${this._searchFocused ? 'search-focused' : ''}">
         <div class="video-stage">
-          ${isLive
-            ? this._config.live_player === 'ha_stream'
-              ? html`
-                  <ha-camera-stream
-                    .hass=${this.hass}
-                    .stateObj=${this.hass.states[this._config.camera_entity]}
-                    .muted=${this._muted}
-                    allow-exoplayer
-                    style="width:100%;height:100%;display:block;"
-                  ></ha-camera-stream>
-                `
-              : html`
-                  <video
-                    id="live-video"
-                    autoplay
-                    playsinline
-                    .muted=${this._muted}
-                    style=${this._webrtcConnected
-                      ? ''
-                      : 'position:absolute;inset:0;opacity:0;pointer-events:none;'}
-                  ></video>
-                  ${!this._webrtcConnected && fallbackStreamUrl
-                    ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
-                    : null}
-                `
-            : html`<video
-                id="clip-video"
-                controls
-                autoplay
-                playsinline
-                .muted=${this._muted}
-              ></video>`}
+          <div
+            class="video-zoom-layer"
+            style="transform: translate(${this._panX}px, ${this._panY}px) scale(${this._zoomScale});"
+            @pointerdown=${this._onVideoPointerDown}
+            @pointermove=${this._onVideoPointerMove}
+            @pointerup=${this._onVideoPointerUp}
+            @pointercancel=${this._onVideoPointerUp}
+            @wheel=${this._onVideoWheel}
+          >
+            ${isLive
+              ? this._config.live_player === 'ha_stream'
+                ? html`
+                    <ha-camera-stream
+                      .hass=${this.hass}
+                      .stateObj=${this.hass.states[this._config.camera_entity]}
+                      .muted=${this._muted}
+                      allow-exoplayer
+                      style="width:100%;height:100%;display:block;"
+                    ></ha-camera-stream>
+                  `
+                : html`
+                    <video
+                      id="live-video"
+                      autoplay
+                      playsinline
+                      .muted=${this._muted}
+                      style=${this._webrtcConnected
+                        ? ''
+                        : 'position:absolute;inset:0;opacity:0;pointer-events:none;'}
+                    ></video>
+                    ${!this._webrtcConnected && fallbackStreamUrl
+                      ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
+                      : null}
+                  `
+              : html`<video
+                  id="clip-video"
+                  controls
+                  autoplay
+                  playsinline
+                  .muted=${this._muted}
+                ></video>`}
+          </div>
 
           <div class="top-overlay">
             <div class="status-pill">
@@ -1037,6 +1153,17 @@ export class FrigateDoorbellCard extends LitElement {
                 : html`<span>${this._clipTimeLabel}</span>`}
             </div>
             <div class="overlay-actions">
+              ${this._zoomScale > 1.05
+                ? html`
+                    <button
+                      class="icon-pill-btn"
+                      @click=${this._resetZoom}
+                      title="Reset zoom"
+                    >
+                      <ha-icon icon="mdi:magnify-minus-outline"></ha-icon>
+                    </button>
+                  `
+                : null}
               ${!isLive
                 ? html`
                     <button

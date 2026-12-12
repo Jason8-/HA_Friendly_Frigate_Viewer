@@ -52,6 +52,8 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _aiStatus: Record<string, 'loading' | 'success' | 'error'> = {};
   @state() private _webrtcConnected = false;
   @state() private _twoWaySupported = false;
+  @state() private _loadingMore = false;
+  @state() private _hasMoreEvents = true;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -249,12 +251,63 @@ export class FrigateDoorbellCard extends LitElement {
 
       this._events = events;
       this._recordings = recordings;
+      this._hasMoreEvents = events.length >= (this._config.max_events ?? 50);
       void this._prepopulateAiDescriptions();
     } catch (err) {
       const msg =
         (err as { message?: string })?.message ??
         (typeof err === 'string' ? err : JSON.stringify(err));
       this._error = `Failed to load Frigate events: ${msg}`;
+    }
+  }
+
+  private async _loadMoreEvents(): Promise<void> {
+    if (!this._instanceId || this._loadingMore || !this._hasMoreEvents || this._events.length === 0) {
+      return;
+    }
+
+    this._loadingMore = true;
+    const cameraName =
+      this._config.frigate_camera_name ||
+      inferFrigateCameraName(this._config.camera_entity, this.hass);
+    const oldest = this._events[this._events.length - 1].start_time;
+    const limit = this._config.max_events ?? 50;
+    const labels = this._selectedLabel
+      ? [this._selectedLabel]
+      : this._config.labels_filter;
+
+    try {
+      const older = await fetchFrigateEvents(this.hass, {
+        instanceId: this._instanceId,
+        camera: cameraName,
+        before: Math.floor(oldest) - 1,
+        labels,
+        limit,
+      });
+
+      const seen = new Set(this._events.map((e) => e.id));
+      const uniqueOlder = older.filter((e) => !seen.has(e.id));
+      for (const ev of uniqueOlder) {
+        const cached = this._aiCache.get(ev.id);
+        if (cached) ev._aiDescription = cached;
+      }
+
+      if (uniqueOlder.length > 0) {
+        this._events = [...this._events, ...uniqueOlder];
+        void this._prepopulateAiDescriptions();
+      }
+      this._hasMoreEvents = older.length >= limit;
+    } catch {
+      this._hasMoreEvents = false;
+    } finally {
+      this._loadingMore = false;
+    }
+  }
+
+  private _onFeedScroll(e: Event): void {
+    const el = e.currentTarget as HTMLElement;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
+      void this._loadMoreEvents();
     }
   }
 
@@ -810,7 +863,7 @@ export class FrigateDoorbellCard extends LitElement {
               `
             : null}
 
-          <div class="feed-scroll">
+          <div class="feed-scroll" @scroll=${this._onFeedScroll}>
             ${this._viewMode === 'list'
               ? this._renderGroupedList()
               : html`
@@ -827,6 +880,9 @@ export class FrigateDoorbellCard extends LitElement {
                       void this._selectRecordingSlot(e.detail)}
                   ></hffv-timeline-view>
                 `}
+            ${this._loadingMore
+              ? html`<div class="empty-state" style="padding: 12px;">Loading older events…</div>`
+              : null}
           </div>
         </div>
 

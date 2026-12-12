@@ -68,6 +68,7 @@ export interface FrigateDoorbellCardConfig {
   ai_prepopulate_limit?: number;
   labels_filter?: string[];
   max_events?: number;
+  clip_idle_return_seconds?: number;
 }
 
 export interface FrigateEvent {

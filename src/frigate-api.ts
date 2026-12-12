@@ -72,7 +72,10 @@ function producerHasTwoWayAudio(p: Go2RtcProducer): boolean {
     return true;
   }
   if (Array.isArray(p.medias) && p.medias.length > 0) {
-    return p.medias.some((m) => /\baudio\b.*\b(recvonly|sendrecv)\b/i.test(m));
+    // In go2rtc /api/streams, producer medias use:
+    // - `recvonly` for one-way audio FROM camera TO go2rtc (microphone only)
+    // - `sendonly` / `sendrecv` for backchannel audio FROM go2rtc TO camera (speaker)
+    return p.medias.some((m) => /\baudio\b.*\b(sendonly|sendrecv)\b/i.test(m));
   }
   return false;
 }
@@ -91,22 +94,22 @@ export async function inspectGo2RtcTwoWayAudio(
     const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
     let streams: Record<string, { producers?: Go2RtcProducer[] }> | null = null;
 
-    for (const suffix of ['go2rtc/api/streams', 'go2rtc/streams']) {
-      try {
-        const url = hass.hassUrl(
-          `/api/frigate/${encodeURIComponent(instanceId)}/${suffix}`,
-        );
-        const resp = await fetch(url, { headers });
-        if (resp.ok) {
-          streams = (await resp.json()) as Record<
+    try {
+      streams = await Promise.any(
+        ['go2rtc/api/streams', 'go2rtc/streams'].map(async (suffix) => {
+          const url = hass.hassUrl(
+            `/api/frigate/${encodeURIComponent(instanceId)}/${suffix}`,
+          );
+          const resp = await fetch(url, { headers });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          return (await resp.json()) as Record<
             string,
             { producers?: Go2RtcProducer[] }
           >;
-          break;
-        }
-      } catch {
-        // try next endpoint
-      }
+        }),
+      );
+    } catch {
+      streams = null;
     }
 
     if (!streams) {

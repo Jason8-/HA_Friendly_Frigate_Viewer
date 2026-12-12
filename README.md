@@ -1,1 +1,68 @@
-# HA_Friendly_Frigate_Viewer
+# HA Friendly Frigate Viewer (`frigate-doorbell-card`)
+
+A **100% independent, Google Home / Nest-style** Lovelace custom card for Home Assistant + Frigate, built for public release via HACS.
+
+## Features
+- **Live Camera Feed + Two-Way Audio**: Uses Home Assistant's native WebRTC (`camera/webrtc/offer`) with a configurable **Talk** button (**Tap to Toggle** or **Press & Hold**) and speaker mute toggle.
+- **Scrollable Event List & Recording-Aware Timeline**: Switch between a grouped event feed (`Today`, `Yesterday`, ...) and a vertical hour-by-hour timeline. Automatically detects whether Frigate has 24/7 continuous recordings enabled (showing 15-minute scrubbing slots) or event-only recordings (jumping cleanly between events).
+- **Calendar Date Picker**: Bottom-sheet calendar highlighting days with recorded Frigate events.
+- **Instant Clip Playback & Return to Live**: Tap any event or recording slot to switch the player to the recorded clip; tap **Live** to jump back to the live stream.
+- **Event Actions**: Retain/star important clips in Frigate (`frigate/event/retain`), or regenerate AI descriptions.
+- **Pre-populated Generative AI Descriptions (Optional)**: Uses Frigate's built-in GenAI description if present, or optionally sends missing events to Home Assistant's native **AI Task** or **Conversation Agent** in the background.
+- **Visual Setup Wizard**: Zero YAML or hardcoded keys required—configure camera, talk mode, doorbell sensor, and AI provider from the Home Assistant UI.
+- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/frigate_doorbell_call.yaml`](blueprints/automation/frigate_doorbell_call.yaml) to send high-priority live-preview notifications to phones when the doorbell is pressed, deep-linking straight into `?live=1`.
+
+---
+
+## Requirements
+- **Home Assistant** (2024.11+ recommended for native WebRTC `camera/webrtc/offer`)
+- **Frigate** + the official **Frigate Home Assistant Integration** (`frigate-hass-integration`)
+- **HTTPS** (or `localhost`) for browser/app microphone access when using two-way audio
+- A camera configured with **go2rtc** backchannel audio in Frigate if using two-way talk
+
+---
+
+## Installation (HACS)
+1. Open **HACS** in Home Assistant → **Frontend** → **⋮** (top right) → **Custom repositories**.
+2. Add `https://github.com/Jason8-/HA_Friendly_Frigate_Viewer` with category **Dashboard** (Lovelace).
+3. Install **Frigate Doorbell Card** and reload your browser.
+4. Add a new card to any dashboard, search for **Frigate Doorbell Card**, and use the visual Setup Wizard.
+
+---
+
+## Doorbell Phone Notifications (Blueprint)
+Import [`blueprints/automation/frigate_doorbell_call.yaml`](blueprints/automation/frigate_doorbell_call.yaml) in Home Assistant (**Settings → Automations & Scenes → Blueprints → Import Blueprint**):
+```
+https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/frigate_doorbell_call.yaml
+```
+Select your doorbell `binary_sensor`, Frigate `camera`, phone `notify` targets, and the dashboard path containing this card (e.g. `/lovelace/doorbell?live=1`).
+
+---
+
+## Configuration Options (Visual Editor & YAML)
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `camera_entity` | `string` | **Required** | Frigate `camera.*` entity in Home Assistant |
+| `doorbell_entity` | `string` | — | Optional `binary_sensor.*` or `event.*` for doorbell ring |
+| `frigate_camera_name` | `string` | Auto-inferred | Override if Frigate camera name differs from HA entity |
+| `frigate_instance_id` | `string` | Auto-discovered | Override if you run multiple Frigate instances |
+| `two_way_audio` | `boolean` | `true` | Enable WebRTC microphone `Talk` button |
+| `talk_mode` | `'toggle' \| 'hold'` | `'toggle'` | Tap-to-toggle or press-and-hold to talk |
+| `default_muted` | `boolean` | `true` | Start live feed muted |
+| `default_view` | `'list' \| 'timeline'` | `'list'` | Default history view |
+| `ai_provider` | `'none' \| 'frigate_genai' \| 'ha_ai_task' \| 'ha_conversation'` | `'none'` | Optional AI event description source |
+| `ai_entity` | `string` | — | Target `ai_task.*` or `conversation.*` entity |
+| `ai_prepopulate_limit` | `number` | `10` | Recent events to pre-populate with AI descriptions |
+| `ai_prompt` | `string` | — | Custom prompt for AI descriptions |
+
+---
+
+## Development
+```bash
+npm install
+npm run build
+```
+The compiled bundle is written to `dist/frigate-doorbell-card.js`.
+
+## License
+[MIT](LICENSE)

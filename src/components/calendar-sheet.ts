@@ -104,6 +104,12 @@ export class FdcCalendarSheet extends LitElement {
       background: rgba(255, 255, 255, 0.08);
     }
 
+    .nav-btn:disabled {
+      opacity: 0.25;
+      cursor: default;
+      pointer-events: none;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(7, 1fr);
@@ -175,7 +181,40 @@ export class FdcCalendarSheet extends LitElement {
     }
   }
 
+  private _minYearMonth(): { year: number; month: number } {
+    const now = new Date();
+    let earliest: string | null = null;
+    for (const d of this.activeDays) {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!earliest || d < earliest)) {
+        earliest = d;
+      }
+    }
+    if (!earliest) {
+      return { year: now.getFullYear(), month: now.getMonth() };
+    }
+    return {
+      year: Number(earliest.slice(0, 4)),
+      month: Number(earliest.slice(5, 7)) - 1,
+    };
+  }
+
+  private _maxYearMonth(): { year: number; month: number } {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  }
+
+  private _canPrevMonth(): boolean {
+    const min = this._minYearMonth();
+    return this.viewYear * 12 + this.viewMonth > min.year * 12 + min.month;
+  }
+
+  private _canNextMonth(): boolean {
+    const max = this._maxYearMonth();
+    return this.viewYear * 12 + this.viewMonth < max.year * 12 + max.month;
+  }
+
   private _prevMonth() {
+    if (!this._canPrevMonth()) return;
     if (this.viewMonth === 0) {
       this.viewMonth = 11;
       this.viewYear -= 1;
@@ -185,6 +224,7 @@ export class FdcCalendarSheet extends LitElement {
   }
 
   private _nextMonth() {
+    if (!this._canNextMonth()) return;
     if (this.viewMonth === 11) {
       this.viewMonth = 0;
       this.viewYear += 1;
@@ -251,7 +291,9 @@ export class FdcCalendarSheet extends LitElement {
     }
 
     if (this._dragAxis === 'x') {
-      this._dragOffsetX = Math.max(-120, Math.min(120, dx));
+      const minX = this._canNextMonth() ? -120 : 0;
+      const maxX = this._canPrevMonth() ? 120 : 0;
+      this._dragOffsetX = Math.max(minX, Math.min(maxX, dx));
     } else if (this._dragAxis === 'y') {
       this._dragOffsetY = Math.max(0, dy);
     }
@@ -344,9 +386,23 @@ export class FdcCalendarSheet extends LitElement {
           <div class="sheet-title">Select Date</div>
 
           <div class="month-row">
-            <button class="nav-btn" @click=${this._prevMonth} aria-label="Previous month">&lsaquo;</button>
+            <button
+              class="nav-btn"
+              ?disabled=${!this._canPrevMonth()}
+              @click=${this._prevMonth}
+              aria-label="Previous month"
+            >
+              &lsaquo;
+            </button>
             <span>${monthLabel}</span>
-            <button class="nav-btn" @click=${this._nextMonth} aria-label="Next month">&rsaquo;</button>
+            <button
+              class="nav-btn"
+              ?disabled=${!this._canNextMonth()}
+              @click=${this._nextMonth}
+              aria-label="Next month"
+            >
+              &rsaquo;
+            </button>
           </div>
 
           <div

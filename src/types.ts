@@ -48,6 +48,7 @@ export interface FrigateDoorbellCardConfig {
   doorbell_entity?: string;
   title?: string;
   aspect_ratio?: string;
+  fill_height?: boolean;
   two_way_audio?: boolean;
   talk_mode?: TalkMode;
   default_muted?: boolean;

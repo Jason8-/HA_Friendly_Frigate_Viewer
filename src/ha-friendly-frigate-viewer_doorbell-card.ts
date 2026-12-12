@@ -1,3 +1,4 @@
+import Hls from 'hls.js';
 import { LitElement, html } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
 import './components/calendar-sheet';
@@ -10,10 +11,10 @@ import {
   fetchFrigateEvents,
   fetchFrigateEventsSummary,
   fetchFrigateRecordings,
-  getEventClipUrl,
   getEventThumbnailUrl,
   getRecordingClipUrl,
   inferFrigateCameraName,
+  resolveEventClipUrl,
   retainFrigateEvent,
   subscribeFrigateEvents,
 } from './frigate-api';
@@ -53,8 +54,10 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _twoWaySupported = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
+  @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
 
   private _webrtc: WebRtcSession | null = null;
+  private _hls: Hls | null = null;
   private _unsubEvents: (() => Promise<void>) | null = null;
   private _initialized = false;
   private _aiCache = new Map<string, string>();
@@ -143,6 +146,7 @@ export class FrigateDoorbellCard extends LitElement {
   public disconnectedCallback(): void {
     super.disconnectedCallback();
     void this._teardownLiveStream();
+    this._teardownClipPlayer();
     if (this._unsubEvents) {
       void this._unsubEvents();
       this._unsubEvents = null;
@@ -334,11 +338,58 @@ export class FrigateDoorbellCard extends LitElement {
     this._talking = false;
   }
 
+  private _teardownClipPlayer(): void {
+    if (this._hls) {
+      this._hls.destroy();
+      this._hls = null;
+    }
+  }
+
+  private async _attachClipPlayer(url: string, mimeType = ''): Promise<void> {
+    await this.updateComplete;
+    const video = this._clipVideoEl;
+    if (!video || !url) return;
+
+    this._teardownClipPlayer();
+    const isHls =
+      url.includes('.m3u8') || mimeType.toLowerCase().includes('mpegurl');
+
+    if (isHls && Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true });
+      this._hls = hls;
+      hls.loadSource(url);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        void video.play().catch(() => {});
+      });
+    } else {
+      video.src = url;
+      video.load();
+      void video.play().catch(() => {});
+    }
+  }
+
   private async _selectEvent(event: FrigateEvent): Promise<void> {
     await this._teardownLiveStream();
+    this._teardownClipPlayer();
     this._selectedRecording = null;
     this._selectedEvent = event;
     this._clipTimeLabel = new Date(event.start_time * 1000).toLocaleTimeString();
+
+    if (this._instanceId) {
+      const cameraName =
+        this._config.frigate_camera_name ||
+        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const resolved = await resolveEventClipUrl(
+        this.hass,
+        this._instanceId,
+        cameraName,
+        event.id,
+      );
+      if (this._selectedEvent?.id === event.id) {
+        await this._attachClipPlayer(resolved.url, resolved.mimeType);
+      }
+    }
 
     if (
       this._config.ai_provider &&
@@ -352,12 +403,28 @@ export class FrigateDoorbellCard extends LitElement {
 
   private async _selectRecordingSlot(slot: RecordingSlot): Promise<void> {
     await this._teardownLiveStream();
+    this._teardownClipPlayer();
     this._selectedEvent = null;
     this._selectedRecording = slot;
     this._clipTimeLabel = new Date(slot.startTime * 1000).toLocaleTimeString();
+
+    if (this._instanceId) {
+      const cameraName =
+        this._config.frigate_camera_name ||
+        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const url = getRecordingClipUrl(
+        this.hass,
+        this._instanceId,
+        cameraName,
+        slot.startTime,
+        slot.endTime,
+      );
+      await this._attachClipPlayer(url, 'application/x-mpegURL');
+    }
   }
 
   private _switchToLive(): void {
+    this._teardownClipPlayer();
     this._selectedEvent = null;
     this._selectedRecording = null;
   }
@@ -520,9 +587,6 @@ export class FrigateDoorbellCard extends LitElement {
     if (!this._config) return null;
 
     const isLive = this._selectedEvent === null && this._selectedRecording === null;
-    const cameraName =
-      this._config.frigate_camera_name ||
-      inferFrigateCameraName(this._config.camera_entity, this.hass);
     const camAttrs = this.hass?.states[this._config.camera_entity]?.attributes;
     const accessToken = typeof camAttrs?.access_token === 'string' ? camAttrs.access_token : '';
     const fallbackStreamUrl = accessToken
@@ -530,21 +594,6 @@ export class FrigateDoorbellCard extends LitElement {
           `/api/camera_proxy_stream/${encodeURIComponent(this._config.camera_entity)}?token=${encodeURIComponent(accessToken)}`,
         )
       : '';
-
-    let clipUrl = '';
-    if (this._instanceId) {
-      if (this._selectedEvent) {
-        clipUrl = getEventClipUrl(this.hass, this._instanceId, this._selectedEvent.id);
-      } else if (this._selectedRecording) {
-        clipUrl = getRecordingClipUrl(
-          this.hass,
-          this._instanceId,
-          cameraName,
-          this._selectedRecording.startTime,
-          this._selectedRecording.endTime,
-        );
-      }
-    }
 
     const talkMode = this._config.talk_mode ?? 'toggle';
 
@@ -576,17 +625,13 @@ export class FrigateDoorbellCard extends LitElement {
                     ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
                     : null}
                 `
-            : html`<ha-hls-player
+            : html`<video
                 id="clip-video"
-                .hass=${this.hass}
-                .url=${clipUrl}
-                .muted=${this._muted}
                 controls
                 autoplay
                 playsinline
-                allow-exoplayer
-                style="width:100%;height:100%;display:block;"
-              ></ha-hls-player>`}
+                .muted=${this._muted}
+              ></video>`}
 
           <div class="top-overlay">
             <div class="status-pill">

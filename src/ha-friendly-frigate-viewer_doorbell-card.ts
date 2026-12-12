@@ -70,6 +70,11 @@ export class FrigateDoorbellCard extends LitElement {
   private _aiCache = new Map<string, string>();
   private _aiQueueRunning = false;
   private _lastDoorbellState = '';
+  private _onVisibilityChange = () => {
+    if (document.visibilityState === 'visible' && this._initialized && this._instanceId) {
+      void this._loadEvents();
+    }
+  };
 
   public static getConfigElement(): HTMLElement {
     return document.createElement('ha-friendly-frigate-viewer_doorbell-card-editor');
@@ -128,6 +133,11 @@ export class FrigateDoorbellCard extends LitElement {
         if (cachedEvents) {
           const parsed = JSON.parse(cachedEvents) as FrigateEvent[];
           if (Array.isArray(parsed) && parsed.length > 0) {
+            for (const ev of parsed) {
+              if (ev._aiDescription) {
+                this._aiCache.set(ev.id, ev._aiDescription);
+              }
+            }
             this._events = parsed;
             this._initialLoading = false;
           }
@@ -173,8 +183,14 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  public connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+  }
+
   public disconnectedCallback(): void {
     super.disconnectedCallback();
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     void this._teardownLiveStream();
     this._teardownClipPlayer();
     if (this._unsubEvents) {
@@ -243,6 +259,19 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  private _persistEventsCache(): void {
+    if (this._selectedDate || this._selectedLabel) return;
+    try {
+      const key = `hffv_events_${this._config.camera_entity}`;
+      const serialized = JSON.stringify(this._events.slice(0, 30));
+      if (localStorage.getItem(key) !== serialized) {
+        localStorage.setItem(key, serialized);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
   private async _loadEvents(): Promise<void> {
     if (!this._instanceId) return;
     const cameraName =
@@ -288,16 +317,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._recordings = recordings;
       this._hasMoreEvents = events.length >= (this._config.max_events ?? 50);
       this._initialLoading = false;
-      if (!this._selectedDate && !this._selectedLabel) {
-        try {
-          localStorage.setItem(
-            `hffv_events_${this._config.camera_entity}`,
-            JSON.stringify(events.slice(0, 30)),
-          );
-        } catch {
-          // Ignore storage quota errors
-        }
-      }
+      this._persistEventsCache();
       void this._prepopulateAiDescriptions();
     } catch (err) {
       this._initialLoading = false;
@@ -389,6 +409,7 @@ export class FrigateDoorbellCard extends LitElement {
         if (desc) {
           this._aiCache.set(ev.id, desc);
           ev._aiDescription = desc;
+          this._persistEventsCache();
           this.requestUpdate();
         }
       }
@@ -728,6 +749,7 @@ export class FrigateDoorbellCard extends LitElement {
     if (desc) {
       this._aiCache.set(event.id, desc);
       event._aiDescription = desc;
+      this._persistEventsCache();
       this._aiStatus = { ...this._aiStatus, [event.id]: 'success' };
     } else {
       this._aiStatus = { ...this._aiStatus, [event.id]: 'error' };

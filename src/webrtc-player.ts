@@ -19,14 +19,15 @@ function sdpAnswerAcceptsAudio(sdp: string): boolean {
   if (!audioSection) return false;
   // Rejected port 0 means no audio
   if (/^audio\s+0\b/.test(audioSection)) return false;
-  // If remote explicitly marked sendonly or inactive, it will NOT receive our mic
+  // Remote must explicitly accept incoming audio (`sendrecv` or `recvonly`)
   if (/\r?\na=(sendonly|inactive)\b/.test(audioSection)) return false;
-  return /\r?\na=(sendrecv|recvonly)\b/.test(audioSection) || !/\r?\na=sendonly\b/.test(audioSection);
+  return /\r?\na=(sendrecv|recvonly)\b/.test(audioSection);
 }
 
 /**
- * Start a WebRTC live stream session via Home Assistant's native `camera/webrtc/offer`
- * WebSocket API (HA 2024.11+), with optional bidirectional audio for two-way talk.
+ * Start a WebRTC live stream session either directly against Frigate's `go2rtc`
+ * WebSocket API (required for ONVIF two-way audio) or via Home Assistant's
+ * native `camera/webrtc/offer` WebSocket API.
  *
  * Note: Microphone capture (`getUserMedia`) requires a secure context (HTTPS or localhost).
  */
@@ -36,6 +37,8 @@ export async function startWebRtcStream(
   videoEl: HTMLVideoElement,
   enableTwoWayAudio: boolean,
   onTwoWayAudioSupport?: (supported: boolean) => void,
+  go2rtcUrl?: string,
+  streamName?: string,
 ): Promise<WebRtcSession> {
   const pc = new RTCPeerConnection({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -65,57 +68,91 @@ export async function startWebRtcStream(
 
   let sessionId = '';
   const pendingCandidates: RTCIceCandidateInit[] = [];
-
-  pc.onicecandidate = (event) => {
-    if (!event.candidate) return;
-    if (sessionId) {
-      void hass.callWS({
-        type: 'camera/webrtc/candidate',
-        entity_id: entityId,
-        session_id: sessionId,
-        candidate: event.candidate.toJSON(),
-      });
-    } else {
-      pendingCandidates.push(event.candidate.toJSON());
-    }
-  };
-
-  const offer = await pc.createOffer();
-  await pc.setLocalDescription(offer);
-
+  let ws: WebSocket | null = null;
   let unsubCandidates: (() => Promise<void>) | null = null;
 
-  unsubCandidates = await hass.connection.subscribeMessage<{
-    type: string;
-    session_id?: string;
-    answer?: string;
-    candidate?: RTCIceCandidateInit;
-  }>(
-    async (msg) => {
-      if (msg.type === 'session' && msg.session_id) {
-        sessionId = msg.session_id;
-        for (const c of pendingCandidates.splice(0)) {
-          await hass.callWS({
-            type: 'camera/webrtc/candidate',
-            entity_id: entityId,
-            session_id: sessionId,
-            candidate: c,
-          });
-        }
-      } else if (msg.type === 'answer' && msg.answer) {
-        supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.answer);
+  const cleanGo2rtc = go2rtcUrl?.trim().replace(/\/+$/, '');
+  if (cleanGo2rtc && streamName) {
+    const wsBase = cleanGo2rtc.replace(/^http/i, 'ws');
+    const wsUrl = `${wsBase}/api/ws?src=${encodeURIComponent(streamName)}`;
+    ws = new WebSocket(wsUrl);
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate || ws?.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: 'webrtc/candidate',
+          value: event.candidate.toJSON().candidate,
+        }),
+      );
+    };
+
+    ws.onopen = async () => {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      ws?.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
+    };
+
+    ws.onmessage = async (event) => {
+      const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
+      if (msg.type === 'webrtc/answer' && msg.value) {
+        supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.value);
         onTwoWayAudioSupport?.(supportsTwoWayAudio);
-        await pc.setRemoteDescription({ type: 'answer', sdp: msg.answer });
-      } else if (msg.type === 'candidate' && msg.candidate) {
-        await pc.addIceCandidate(msg.candidate);
+        await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
+      } else if (msg.type === 'webrtc/candidate' && msg.value) {
+        await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
       }
-    },
-    {
-      type: 'camera/webrtc/offer',
-      entity_id: entityId,
-      offer: offer.sdp,
-    },
-  );
+    };
+  } else {
+    pc.onicecandidate = (event) => {
+      if (!event.candidate) return;
+      if (sessionId) {
+        void hass.callWS({
+          type: 'camera/webrtc/candidate',
+          entity_id: entityId,
+          session_id: sessionId,
+          candidate: event.candidate.toJSON(),
+        });
+      } else {
+        pendingCandidates.push(event.candidate.toJSON());
+      }
+    };
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+
+    unsubCandidates = await hass.connection.subscribeMessage<{
+      type: string;
+      session_id?: string;
+      answer?: string;
+      candidate?: RTCIceCandidateInit;
+    }>(
+      async (msg) => {
+        if (msg.type === 'session' && msg.session_id) {
+          sessionId = msg.session_id;
+          for (const c of pendingCandidates.splice(0)) {
+            await hass.callWS({
+              type: 'camera/webrtc/candidate',
+              entity_id: entityId,
+              session_id: sessionId,
+              candidate: c,
+            });
+          }
+        } else if (msg.type === 'answer' && msg.answer) {
+          supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.answer);
+          onTwoWayAudioSupport?.(supportsTwoWayAudio);
+          await pc.setRemoteDescription({ type: 'answer', sdp: msg.answer });
+        } else if (msg.type === 'candidate' && msg.candidate) {
+          await pc.addIceCandidate(msg.candidate);
+        }
+      },
+      {
+        type: 'camera/webrtc/offer',
+        entity_id: entityId,
+        offer: offer.sdp,
+      },
+    );
+  }
 
   const setTalkEnabled = async (enabled: boolean): Promise<boolean> => {
     if (!enableTwoWayAudio) return false;
@@ -156,6 +193,10 @@ export async function startWebRtcStream(
     if (localAudioTrack) {
       localAudioTrack.stop();
       localAudioTrack = null;
+    }
+    if (ws) {
+      ws.close();
+      ws = null;
     }
     if (unsubCandidates) {
       try {

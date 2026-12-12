@@ -61,6 +61,18 @@ export class FrigateDoorbellCardEditor extends LitElement {
         selector: { boolean: {} },
       },
       {
+        name: 'live_player',
+        selector: {
+          select: {
+            mode: 'dropdown',
+            options: [
+              { value: 'webrtc', label: 'WebRTC (Low Latency + Two-Way Audio)' },
+              { value: 'ha_stream', label: 'Home Assistant Native Stream (HLS / Auto)' },
+            ],
+          },
+        },
+      },
+      {
         name: 'two_way_audio',
         selector: { boolean: {} },
       },
@@ -148,6 +160,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       doorbell_entity: 'Doorbell Press Sensor (Optional)',
       frigate_camera_name: 'Frigate Camera Name Override (Optional)',
       fill_height: 'Fill Available Screen Height',
+      live_player: 'Live Video Player',
       two_way_audio: 'Enable Two-Way Audio (WebRTC / HTTPS required)',
       talk_mode: 'Talk Button Behavior',
       default_muted: 'Start Live Feed Muted',

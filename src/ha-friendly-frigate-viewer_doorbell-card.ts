@@ -217,6 +217,11 @@ export class FrigateDoorbellCard extends LitElement {
       });
       this._resizeObserver.observe(this);
     }
+    if (this._initialized && this.hass && this._config) {
+      this._switchToLive();
+      void this._ensureLiveStream();
+      void this._loadEvents();
+    }
   }
 
   public disconnectedCallback(): void {
@@ -231,6 +236,9 @@ export class FrigateDoorbellCard extends LitElement {
       window.clearTimeout(this._retryTimer);
       this._retryTimer = null;
     }
+    this._resetZoom();
+    this._selectedEvent = null;
+    this._selectedRecording = null;
     void this._teardownLiveStream();
     this._teardownClipPlayer();
     if (this._unsubEvents) {

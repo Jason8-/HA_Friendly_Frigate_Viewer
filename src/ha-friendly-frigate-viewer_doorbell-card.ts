@@ -182,7 +182,13 @@ export class FrigateDoorbellCard extends LitElement {
         this._instanceId,
         this.hass.config?.time_zone,
       );
-      this._activeDays = summary.filter((d) => d.events > 0).map((d) => d.day);
+      this._activeDays = Array.from(
+        new Set(
+          summary
+            .filter((d) => (d.count ?? d.events ?? 0) > 0)
+            .map((d) => d.day),
+        ),
+      );
     } catch {
       // Ignore summary errors
     }

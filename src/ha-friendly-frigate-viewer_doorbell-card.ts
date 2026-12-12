@@ -63,6 +63,10 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _zoomScale = 1;
   @state() private _panX = 0;
   @state() private _panY = 0;
+  @state() private _clipPaused = false;
+  @state() private _clipCurrentTime = 0;
+  @state() private _clipDuration = 0;
+  @state() private _clipSeeking = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -550,6 +554,10 @@ export class FrigateDoorbellCard extends LitElement {
       URL.revokeObjectURL(this._clipBlobUrl);
       this._clipBlobUrl = null;
     }
+    this._clipPaused = false;
+    this._clipCurrentTime = 0;
+    this._clipDuration = 0;
+    this._clipSeeking = false;
   }
 
   private async _playAuthenticatedMp4(video: HTMLVideoElement, url: string): Promise<void> {
@@ -808,6 +816,46 @@ export class FrigateDoorbellCard extends LitElement {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
     this._zoomToAt(this._zoomScale * factor, e.clientX, e.clientY);
+  }
+
+  private _onClipTimeUpdate(): void {
+    const video = this._clipVideoEl;
+    if (!video || this._clipSeeking) return;
+    this._clipCurrentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    this._clipDuration = Number.isFinite(video.duration) ? video.duration : 0;
+    this._clipPaused = video.paused;
+  }
+
+  private _toggleClipPlay(): void {
+    const video = this._clipVideoEl;
+    if (!video) return;
+    if (video.paused) {
+      void video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+  }
+
+  private _onClipScrubInput(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const val = Number(input.value);
+    this._clipSeeking = true;
+    this._clipCurrentTime = val;
+    if (this._clipVideoEl && Number.isFinite(val)) {
+      this._clipVideoEl.currentTime = val;
+    }
+  }
+
+  private _onClipScrubChange(): void {
+    this._clipSeeking = false;
+  }
+
+  private _formatClipClock(secs: number): string {
+    if (!Number.isFinite(secs) || secs < 0) return '0:00';
+    const total = Math.floor(secs);
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return `${m}:${s < 10 ? '0' : ''}${s}`;
   }
 
   private async _setTalking(enabled: boolean): Promise<void> {
@@ -1181,12 +1229,47 @@ export class FrigateDoorbellCard extends LitElement {
                   `
               : html`<video
                   id="clip-video"
-                  controls
                   autoplay
                   playsinline
                   .muted=${this._muted}
+                  @play=${() => (this._clipPaused = false)}
+                  @pause=${() => (this._clipPaused = true)}
+                  @timeupdate=${this._onClipTimeUpdate}
+                  @loadedmetadata=${this._onClipTimeUpdate}
+                  @durationchange=${this._onClipTimeUpdate}
                 ></video>`}
           </div>
+
+          ${!isLive
+            ? html`
+                <div class="clip-controls-bar" @pointerdown=${(e: Event) => e.stopPropagation()}>
+                  <button
+                    class="clip-play-btn"
+                    @click=${this._toggleClipPlay}
+                    title=${this._clipPaused ? 'Play' : 'Pause'}
+                  >
+                    <ha-icon
+                      icon=${this._clipPaused ? 'mdi:play' : 'mdi:pause'}
+                      style="--mdc-icon-size: 20px;"
+                    ></ha-icon>
+                  </button>
+                  <span class="clip-time">
+                    ${this._formatClipClock(this._clipCurrentTime)} /
+                    ${this._formatClipClock(this._clipDuration)}
+                  </span>
+                  <input
+                    class="clip-range"
+                    type="range"
+                    min="0"
+                    max=${this._clipDuration > 0 ? this._clipDuration : 1}
+                    step="0.1"
+                    .value=${String(this._clipCurrentTime)}
+                    @input=${this._onClipScrubInput}
+                    @change=${this._onClipScrubChange}
+                  />
+                </div>
+              `
+            : null}
 
           <div class="top-overlay">
             <div class="status-pill">

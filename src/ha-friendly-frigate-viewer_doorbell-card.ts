@@ -83,6 +83,8 @@ export class FrigateDoorbellCard extends LitElement {
   private _activePointers = new Map<number, { x: number; y: number }>();
   private _pinchStartDist = 0;
   private _pinchStartScale = 1;
+  private _pinchLastMidX = 0;
+  private _pinchLastMidY = 0;
   private _panStartX = 0;
   private _panStartY = 0;
   private _panOriginX = 0;
@@ -695,6 +697,39 @@ export class FrigateDoorbellCard extends LitElement {
     };
   }
 
+  private _zoomToAt(
+    nextScale: number,
+    clientX: number,
+    clientY: number,
+    prevClientX = clientX,
+    prevClientY = clientY,
+  ): void {
+    const clampedScale = Math.max(1, Math.min(5, nextScale));
+    if (clampedScale <= 1.02) {
+      this._resetZoom();
+      return;
+    }
+
+    const stage = this._videoStageEl;
+    if (!stage) {
+      this._zoomScale = clampedScale;
+      return;
+    }
+
+    const rect = stage.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const ratio = clampedScale / this._zoomScale;
+
+    const rawX = clientX - cx - ratio * (prevClientX - cx - this._panX);
+    const rawY = clientY - cy - ratio * (prevClientY - cy - this._panY);
+    const clamped = this._clampPan(rawX, rawY, clampedScale);
+
+    this._zoomScale = clampedScale;
+    this._panX = clamped.x;
+    this._panY = clamped.y;
+  }
+
   private _onVideoPointerDown(e: PointerEvent): void {
     this._activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -705,7 +740,7 @@ export class FrigateDoorbellCard extends LitElement {
         if (this._zoomScale > 1.05) {
           this._resetZoom();
         } else {
-          this._zoomScale = 2;
+          this._zoomToAt(2, e.clientX, e.clientY);
         }
         return;
       }
@@ -718,6 +753,8 @@ export class FrigateDoorbellCard extends LitElement {
       const [p1, p2] = Array.from(this._activePointers.values());
       this._pinchStartDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
       this._pinchStartScale = this._zoomScale;
+      this._pinchLastMidX = (p1.x + p2.x) / 2;
+      this._pinchLastMidY = (p1.y + p2.y) / 2;
     }
   }
 
@@ -728,11 +765,12 @@ export class FrigateDoorbellCard extends LitElement {
     if (this._activePointers.size === 2 && this._pinchStartDist > 0) {
       const [p1, p2] = Array.from(this._activePointers.values());
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-      const nextScale = Math.max(1, Math.min(5, this._pinchStartScale * (dist / this._pinchStartDist)));
-      this._zoomScale = nextScale;
-      const clamped = this._clampPan(this._panX, this._panY, nextScale);
-      this._panX = clamped.x;
-      this._panY = clamped.y;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const nextScale = this._pinchStartScale * (dist / this._pinchStartDist);
+      this._zoomToAt(nextScale, midX, midY, this._pinchLastMidX, this._pinchLastMidY);
+      this._pinchLastMidX = midX;
+      this._pinchLastMidY = midY;
     } else if (this._activePointers.size === 1 && this._zoomScale > 1.01) {
       const dx = e.clientX - this._panStartX;
       const dy = e.clientY - this._panStartY;
@@ -761,11 +799,7 @@ export class FrigateDoorbellCard extends LitElement {
   private _onVideoWheel(e: WheelEvent): void {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.15 : 0.87;
-    const nextScale = Math.max(1, Math.min(5, this._zoomScale * factor));
-    this._zoomScale = nextScale <= 1.02 ? 1 : nextScale;
-    const clamped = this._clampPan(this._panX, this._panY, this._zoomScale);
-    this._panX = clamped.x;
-    this._panY = clamped.y;
+    this._zoomToAt(this._zoomScale * factor, e.clientX, e.clientY);
   }
 
   private async _setTalking(enabled: boolean): Promise<void> {

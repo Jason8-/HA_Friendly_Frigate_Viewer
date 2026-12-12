@@ -353,14 +353,38 @@ export class FrigateDoorbellCard extends LitElement {
     this._teardownClipPlayer();
     const isHls =
       url.includes('.m3u8') || mimeType.toLowerCase().includes('mpegurl');
+    const accessToken = this.hass?.auth?.data?.access_token;
 
     if (isHls && Hls.isSupported()) {
-      const hls = new Hls({ enableWorker: true });
+      const hls = new Hls({
+        enableWorker: true,
+        xhrSetup: (xhr) => {
+          if (accessToken) {
+            xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+          }
+        },
+      });
       this._hls = hls;
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         void video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (data.fatal) {
+          console.warn('[ha-friendly-frigate-viewer] HLS fatal error:', data.type, data.details);
+          this._teardownClipPlayer();
+          if (this._selectedEvent && this._instanceId) {
+            const mp4Fallback = this.hass.hassUrl(
+              `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(this._selectedEvent.id)}/clip.mp4`,
+            );
+            if (url !== mp4Fallback) {
+              video.src = mp4Fallback;
+              video.load();
+              void video.play().catch(() => {});
+            }
+          }
+        }
       });
     } else {
       video.src = url;

@@ -73,6 +73,10 @@ export class FrigateDoorbellCardEditor extends LitElement {
         },
       },
       {
+        name: 'go2rtc_url',
+        selector: { text: {} },
+      },
+      {
         name: 'two_way_audio',
         selector: { boolean: {} },
       },
@@ -161,6 +165,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       frigate_camera_name: 'Frigate Camera Name Override (Optional)',
       fill_height: 'Fill Available Screen Height',
       live_player: 'Live Video Player',
+      go2rtc_url: 'Frigate go2rtc URL for Two-Way Audio (Optional, e.g. https://...)',
       two_way_audio: 'Enable Two-Way Audio (WebRTC / HTTPS required)',
       talk_mode: 'Talk Button Behavior',
       default_muted: 'Start Live Feed Muted',

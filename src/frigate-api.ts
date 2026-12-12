@@ -260,14 +260,20 @@ export async function describeEventWithAi(
   provider: AiProvider,
   aiEntity?: string,
   customPrompt?: string,
+  force = false,
 ): Promise<string | null> {
-  // Always prefer Frigate's own GenAI description if already present
-  if (event.data?.description) {
+  // Prefer Frigate's own GenAI description if already present (unless force-regenerating via HA AI)
+  if (!force && event.data?.description) {
     return event.data.description;
   }
 
-  if (provider === 'none' || provider === 'frigate_genai') {
+  if (provider === 'none') {
     return null;
+  }
+
+  if (provider === 'frigate_genai') {
+    // Frigate GenAI runs server-side in Frigate; return any description already attached to the event
+    return event.data?.description ?? null;
   }
 
   const zonesText = event.zones?.length ? ` in zone(s): ${event.zones.join(', ')}` : '';

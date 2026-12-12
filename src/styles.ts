@@ -27,6 +27,39 @@ export const cardStyles = css`
     flex-direction: column;
     height: 680px;
     max-height: 85vh;
+    container-type: inline-size;
+  }
+
+  .history-pane {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+  }
+
+  @container (min-width: 720px) {
+    ha-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 390px;
+      grid-template-rows: 1fr;
+      height: 620px;
+    }
+
+    .video-stage {
+      height: 100%;
+      max-height: 100%;
+      aspect-ratio: auto;
+    }
+
+    .history-pane {
+      height: 100%;
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .floating-controls {
+      left: calc((100% - 390px) / 2);
+    }
   }
 
   /* Video Stage */

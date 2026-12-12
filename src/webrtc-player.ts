@@ -139,16 +139,15 @@ export async function startWebRtcStream(
     resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
     wsUrls.push(resolved.toString());
   } else if (instanceId && streamName) {
-    for (const proxyRoute of ['webrtc/api/ws', 'go2rtc/ws/ws', 'go2rtc/ws/api/ws']) {
+    for (const proxyRoute of ['webrtc/api/ws', 'go2rtc/ws/api/ws', 'go2rtc/ws/ws']) {
       try {
-        const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}`;
+        const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}?src=${encodeURIComponent(streamName)}`;
         const signed = await hass.callWS<{ path: string }>({
           type: 'auth/sign_path',
           path: basePath,
         });
-        const sep = signed.path.includes('?') ? '&' : '?';
         const resolved = new URL(
-          hass.hassUrl(`${signed.path}${sep}src=${encodeURIComponent(streamName)}`),
+          hass.hassUrl(signed.path),
           window.location.origin,
         );
         resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';

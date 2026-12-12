@@ -67,6 +67,24 @@ export interface FetchEventsOptions {
 }
 
 /**
+ * Frigate WebSocket commands (`frigate/events/get`, `frigate/events/summary`,
+ * `frigate/recordings/get`) return JSON-encoded strings on some versions of
+ * `frigate-hass-integration`. Normalize both arrays and JSON strings.
+ */
+function parseWsArray<T>(result: unknown): T[] {
+  if (Array.isArray(result)) return result as T[];
+  if (typeof result === 'string') {
+    try {
+      const parsed = JSON.parse(result);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/**
  * Fetch Frigate detection events via Home Assistant's authenticated WebSocket proxy.
  */
 export async function fetchFrigateEvents(
@@ -85,8 +103,8 @@ export async function fetchFrigateEvents(
   if (options.before !== undefined) payload.before = Math.floor(options.before);
   if (options.labels && options.labels.length > 0) payload.labels = options.labels;
 
-  const result = await hass.callWS<FrigateEvent[]>(payload);
-  return Array.isArray(result) ? result : [];
+  const result = await hass.callWS<unknown>(payload);
+  return parseWsArray<FrigateEvent>(result);
 }
 
 /**
@@ -104,8 +122,8 @@ export async function fetchFrigateEventsSummary(
   };
   if (timezone) payload.timezone = timezone;
 
-  const result = await hass.callWS<FrigateEventSummaryDay[]>(payload);
-  return Array.isArray(result) ? result : [];
+  const result = await hass.callWS<unknown>(payload);
+  return parseWsArray<FrigateEventSummaryDay>(result);
 }
 
 /**
@@ -119,14 +137,14 @@ export async function fetchFrigateRecordings(
   before: number,
 ): Promise<FrigateRecordingSegment[]> {
   try {
-    const result = await hass.callWS<FrigateRecordingSegment[]>({
+    const result = await hass.callWS<unknown>({
       type: 'frigate/recordings/get',
       instance_id: instanceId,
       camera,
       after: Math.floor(after),
       before: Math.floor(before),
     });
-    return Array.isArray(result) ? result : [];
+    return parseWsArray<FrigateRecordingSegment>(result);
   } catch {
     return [];
   }

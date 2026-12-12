@@ -59,6 +59,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _loadingMore = false;
   @state() private _hasMoreEvents = true;
   @state() private _initialLoading = true;
+  @state() private _isWide = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
@@ -74,6 +75,7 @@ export class FrigateDoorbellCard extends LitElement {
   private _lastDoorbellState = '';
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
+  private _resizeObserver: ResizeObserver | null = null;
   private _onVisibilityChange = () => {
     if (document.visibilityState === 'visible' && this._initialized && this._instanceId) {
       void this._loadEvents();
@@ -190,11 +192,26 @@ export class FrigateDoorbellCard extends LitElement {
   public connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+    this._isWide = this.clientWidth >= 720;
+    if (typeof ResizeObserver !== 'undefined') {
+      this._resizeObserver = new ResizeObserver((entries) => {
+        const w = entries[0]?.contentRect.width ?? this.clientWidth;
+        const nextWide = w >= 720;
+        if (nextWide !== this._isWide) {
+          this._isWide = nextWide;
+        }
+      });
+      this._resizeObserver.observe(this);
+    }
   }
 
   public disconnectedCallback(): void {
     super.disconnectedCallback();
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
     this._clearError();
     if (this._retryTimer !== null) {
       window.clearTimeout(this._retryTimer);
@@ -978,7 +995,7 @@ export class FrigateDoorbellCard extends LitElement {
     const talkMode = this._config.talk_mode ?? 'toggle';
 
     return html`
-      <ha-card class=${this._searchFocused ? 'search-focused' : ''}>
+      <ha-card class="${this._isWide ? 'wide' : ''} ${this._searchFocused ? 'search-focused' : ''}">
         <div class="video-stage">
           ${isLive
             ? this._config.live_player === 'ha_stream'

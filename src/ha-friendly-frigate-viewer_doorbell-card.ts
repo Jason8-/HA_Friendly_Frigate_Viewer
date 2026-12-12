@@ -99,9 +99,34 @@ export class FrigateDoorbellCard extends LitElement {
   private _panOriginX = 0;
   private _panOriginY = 0;
   private _lastTapTime = 0;
-  private _onVisibilityChange = () => {
-    if (document.visibilityState === 'visible' && this._initialized && this._instanceId) {
+  private _backgrounded = false;
+  private _onBackgrounded = () => {
+    if (this._backgrounded) return;
+    this._backgrounded = true;
+    this._talking = false;
+    this._muted = true;
+    if (this._clipVideoEl && !this._clipVideoEl.paused) {
+      this._clipVideoEl.pause();
+    }
+    void this._teardownLiveStream();
+  };
+  private _onForegrounded = () => {
+    if (!this._backgrounded) return;
+    if (document.visibilityState !== 'visible' || !this.isConnected) return;
+    if (this.clientWidth === 0 && this.clientHeight === 0) return;
+    this._backgrounded = false;
+    if (this._initialized && this._instanceId) {
       void this._loadEvents();
+      if (this._selectedEvent === null && this._selectedRecording === null) {
+        void this._ensureLiveStream();
+      }
+    }
+  };
+  private _onVisibilityChange = () => {
+    if (document.visibilityState === 'hidden') {
+      this._onBackgrounded();
+    } else if (document.visibilityState === 'visible') {
+      this._onForegrounded();
     }
   };
   private _onFullscreenChange = () => {
@@ -240,11 +265,21 @@ export class FrigateDoorbellCard extends LitElement {
   public connectedCallback(): void {
     super.connectedCallback();
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+    window.addEventListener('pagehide', this._onBackgrounded);
     document.addEventListener('fullscreenchange', this._onFullscreenChange);
     this._isWide = this.clientWidth >= 720;
     if (typeof ResizeObserver !== 'undefined') {
       this._resizeObserver = new ResizeObserver((entries) => {
-        const w = entries[0]?.contentRect.width ?? this.clientWidth;
+        const rect = entries[0]?.contentRect;
+        const w = rect?.width ?? this.clientWidth;
+        const h = rect?.height ?? this.clientHeight;
+        if (w === 0 && h === 0) {
+          this._onBackgrounded();
+          return;
+        }
+        if (this._backgrounded && document.visibilityState === 'visible') {
+          this._onForegrounded();
+        }
         const nextWide = w >= 720;
         if (nextWide !== this._isWide) {
           this._isWide = nextWide;
@@ -253,6 +288,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._resizeObserver.observe(this);
     }
     if (this._initialized && this.hass && this._config) {
+      this._backgrounded = false;
       this._switchToLive();
       void this._ensureLiveStream();
       void this._loadEvents();
@@ -262,6 +298,7 @@ export class FrigateDoorbellCard extends LitElement {
   public disconnectedCallback(): void {
     super.disconnectedCallback();
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    window.removeEventListener('pagehide', this._onBackgrounded);
     document.removeEventListener('fullscreenchange', this._onFullscreenChange);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
@@ -648,6 +685,8 @@ export class FrigateDoorbellCard extends LitElement {
 
   private async _ensureLiveStream(): Promise<void> {
     if (
+      this._backgrounded ||
+      document.visibilityState === 'hidden' ||
       this._selectedEvent ||
       this._selectedRecording ||
       !this._liveVideoEl ||
@@ -751,6 +790,9 @@ export class FrigateDoorbellCard extends LitElement {
     if (this._webrtc) {
       await this._webrtc.close();
       this._webrtc = null;
+    }
+    if (this._liveVideoEl) {
+      this._liveVideoEl.srcObject = null;
     }
     this._webrtcConnected = false;
     this._twoWaySupported = false;

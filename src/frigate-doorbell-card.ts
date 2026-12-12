@@ -1,0 +1,714 @@
+import { LitElement, html } from 'lit';
+import { customElement, property, query, state } from 'lit/decorators.js';
+import './components/calendar-sheet';
+import './components/timeline-view';
+import type { RecordingSlot } from './components/timeline-view';
+import './editor';
+import {
+  describeEventWithAi,
+  discoverFrigateInstanceId,
+  fetchFrigateEvents,
+  fetchFrigateEventsSummary,
+  fetchFrigateRecordings,
+  getEventClipUrl,
+  getEventThumbnailUrl,
+  getRecordingClipUrl,
+  inferFrigateCameraName,
+  retainFrigateEvent,
+  subscribeFrigateEvents,
+} from './frigate-api';
+import { cardStyles } from './styles';
+import type {
+  FrigateDoorbellCardConfig,
+  FrigateEvent,
+  FrigateRecordingSegment,
+  HomeAssistant,
+  TimelineViewMode,
+} from './types';
+import { startWebRtcStream, type WebRtcSession } from './webrtc-player';
+
+@customElement('frigate-doorbell-card')
+export class FrigateDoorbellCard extends LitElement {
+  static styles = cardStyles;
+
+  @property({ attribute: false }) hass!: HomeAssistant;
+  @state() private _config!: FrigateDoorbellCardConfig;
+  @state() private _instanceId: string | null = null;
+  @state() private _events: FrigateEvent[] = [];
+  @state() private _recordings: FrigateRecordingSegment[] = [];
+  @state() private _activeDays: string[] = [];
+  @state() private _selectedDate = ''; // YYYY-MM-DD (empty = recent / all)
+  @state() private _selectedEvent: FrigateEvent | null = null;
+  @state() private _selectedRecording: RecordingSlot | null = null;
+  @state() private _viewMode: TimelineViewMode = 'list';
+  @state() private _showFilters = false;
+  @state() private _selectedLabel: string | null = null;
+  @state() private _calendarOpen = false;
+  @state() private _muted = true;
+  @state() private _talking = false;
+  @state() private _clipProgress = 0;
+  @state() private _clipTimeLabel = '';
+  @state() private _error: string | null = null;
+  @state() private _aiLoadingId: string | null = null;
+
+  @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
+  @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
+
+  private _webrtc: WebRtcSession | null = null;
+  private _unsubEvents: (() => Promise<void>) | null = null;
+  private _initialized = false;
+  private _aiCache = new Map<string, string>();
+  private _aiQueueRunning = false;
+  private _lastDoorbellState = '';
+
+  public static getConfigElement(): HTMLElement {
+    return document.createElement('frigate-doorbell-card-editor');
+  }
+
+  public static getStubConfig(hass?: HomeAssistant): FrigateDoorbellCardConfig {
+    const firstCamera = hass
+      ? Object.keys(hass.states).find((id) => id.startsWith('camera.')) ?? 'camera.front_door'
+      : 'camera.front_door';
+
+    return {
+      type: 'custom:frigate-doorbell-card',
+      camera_entity: firstCamera,
+      two_way_audio: true,
+      talk_mode: 'toggle',
+      default_muted: true,
+      default_view: 'list',
+      ai_provider: 'none',
+      ai_prepopulate_limit: 10,
+    };
+  }
+
+  public setConfig(config: FrigateDoorbellCardConfig): void {
+    if (!config.camera_entity) {
+      throw new Error('Please configure a camera_entity in the card setup.');
+    }
+    this._config = {
+      two_way_audio: true,
+      talk_mode: 'toggle',
+      default_muted: true,
+      default_view: 'list',
+      ai_provider: 'none',
+      ai_prepopulate_limit: 10,
+      max_events: 50,
+      ...config,
+    };
+    this._muted = this._config.default_muted ?? true;
+    this._viewMode = this._config.default_view ?? 'list';
+    if (this._config.aspect_ratio) {
+      this.style.setProperty('--fdc-aspect', this._config.aspect_ratio);
+    }
+  }
+
+  public getCardSize(): number {
+    return 8;
+  }
+
+  protected updated(changedProps: Map<string, unknown>): void {
+    super.updated(changedProps);
+    if (this.hass && this._config && !this._initialized) {
+      this._initialized = true;
+      void this._bootstrap();
+    }
+    if (
+      (changedProps.has('_selectedEvent') || changedProps.has('_selectedRecording')) &&
+      this._selectedEvent === null &&
+      this._selectedRecording === null
+    ) {
+      void this._ensureLiveStream();
+    }
+
+    // If doorbell_entity transitions to 'on' while card is open, jump to Live view
+    if (changedProps.has('hass') && this._config?.doorbell_entity && this.hass) {
+      const entityState = this.hass.states[this._config.doorbell_entity]?.state ?? '';
+      if (this._lastDoorbellState && this._lastDoorbellState !== 'on' && entityState === 'on') {
+        this._switchToLive();
+      }
+      this._lastDoorbellState = entityState;
+    }
+  }
+
+  public disconnectedCallback(): void {
+    super.disconnectedCallback();
+    void this._teardownLiveStream();
+    if (this._unsubEvents) {
+      void this._unsubEvents();
+      this._unsubEvents = null;
+    }
+  }
+
+  private async _bootstrap(): Promise<void> {
+    this._error = null;
+
+    // Support deep-link query params from doorbell notifications (?live=1)
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('live') === '1') {
+      this._selectedEvent = null;
+      this._selectedRecording = null;
+      this._muted = false;
+    }
+
+    const instanceId =
+      this._config.frigate_instance_id || (await discoverFrigateInstanceId(this.hass));
+
+    if (!instanceId) {
+      this._error = 'No Frigate integration instance found in Home Assistant.';
+      return;
+    }
+
+    this._instanceId = instanceId;
+    await Promise.all([this._loadEvents(), this._loadSummary(), this._ensureLiveStream()]);
+
+    try {
+      this._unsubEvents = await subscribeFrigateEvents(this.hass, instanceId, () => {
+        void this._loadEvents();
+      });
+    } catch {
+      // Real-time subscription is optional
+    }
+  }
+
+  private async _loadSummary(): Promise<void> {
+    if (!this._instanceId) return;
+    try {
+      const summary = await fetchFrigateEventsSummary(
+        this.hass,
+        this._instanceId,
+        this.hass.config?.time_zone,
+      );
+      this._activeDays = summary.filter((d) => d.events > 0).map((d) => d.day);
+    } catch {
+      // Ignore summary errors
+    }
+  }
+
+  private async _loadEvents(): Promise<void> {
+    if (!this._instanceId) return;
+    const cameraName =
+      this._config.frigate_camera_name || inferFrigateCameraName(this._config.camera_entity);
+
+    let after: number | undefined;
+    let before: number | undefined;
+    if (this._selectedDate) {
+      const start = new Date(`${this._selectedDate}T00:00:00`);
+      after = Math.floor(start.getTime() / 1000);
+      before = after + 86400;
+    } else {
+      const now = Math.floor(Date.now() / 1000);
+      after = now - 86400;
+      before = now;
+    }
+
+    const labels = this._selectedLabel
+      ? [this._selectedLabel]
+      : this._config.labels_filter;
+
+    try {
+      const [events, recordings] = await Promise.all([
+        fetchFrigateEvents(this.hass, {
+          instanceId: this._instanceId,
+          camera: cameraName,
+          after: this._selectedDate ? after : undefined,
+          before: this._selectedDate ? before : undefined,
+          labels,
+          limit: this._config.max_events ?? 50,
+        }),
+        fetchFrigateRecordings(this.hass, this._instanceId, cameraName, after, before),
+      ]);
+
+      // Apply cached AI descriptions
+      for (const ev of events) {
+        const cached = this._aiCache.get(ev.id);
+        if (cached) ev._aiDescription = cached;
+      }
+
+      this._events = events;
+      this._recordings = recordings;
+      void this._prepopulateAiDescriptions();
+    } catch (err) {
+      this._error = `Failed to load Frigate events: ${String(err)}`;
+    }
+  }
+
+  /**
+   * Pre-populate AI descriptions: uses Frigate's built-in GenAI description if present,
+   * otherwise dispatches missing events to the configured HA AI provider in the background.
+   */
+  private async _prepopulateAiDescriptions(): Promise<void> {
+    const provider = this._config.ai_provider ?? 'none';
+    if (provider === 'none' || provider === 'frigate_genai' || this._aiQueueRunning) {
+      return;
+    }
+
+    const limit = this._config.ai_prepopulate_limit ?? 10;
+    const candidates = this._events
+      .slice(0, limit)
+      .filter((ev) => !ev.data?.description && !ev._aiDescription && !this._aiCache.has(ev.id));
+
+    if (candidates.length === 0) return;
+
+    this._aiQueueRunning = true;
+    try {
+      for (const ev of candidates) {
+        if (!this.isConnected) break;
+        const desc = await describeEventWithAi(
+          this.hass,
+          ev,
+          provider,
+          this._config.ai_entity,
+          this._config.ai_prompt,
+        );
+        if (desc) {
+          this._aiCache.set(ev.id, desc);
+          ev._aiDescription = desc;
+          this.requestUpdate();
+        }
+      }
+    } finally {
+      this._aiQueueRunning = false;
+    }
+  }
+
+  private async _ensureLiveStream(): Promise<void> {
+    if (this._selectedEvent || this._selectedRecording || !this._liveVideoEl) return;
+    await this._teardownLiveStream();
+    try {
+      this._webrtc = await startWebRtcStream(
+        this.hass,
+        this._config.camera_entity,
+        this._liveVideoEl,
+        this._config.two_way_audio ?? true,
+      );
+    } catch (err) {
+      console.warn('[frigate-doorbell-card] WebRTC stream unavailable:', err);
+    }
+  }
+
+  private async _teardownLiveStream(): Promise<void> {
+    if (this._webrtc) {
+      await this._webrtc.close();
+      this._webrtc = null;
+    }
+    this._talking = false;
+  }
+
+  private async _selectEvent(event: FrigateEvent): Promise<void> {
+    await this._teardownLiveStream();
+    this._selectedRecording = null;
+    this._selectedEvent = event;
+    this._clipProgress = 0;
+    this._clipTimeLabel = new Date(event.start_time * 1000).toLocaleTimeString();
+
+    if (
+      this._config.ai_provider &&
+      this._config.ai_provider !== 'none' &&
+      !event.data?.description &&
+      !event._aiDescription
+    ) {
+      void this._describeEvent(event);
+    }
+  }
+
+  private async _selectRecordingSlot(slot: RecordingSlot): Promise<void> {
+    await this._teardownLiveStream();
+    this._selectedEvent = null;
+    this._selectedRecording = slot;
+    this._clipProgress = 0;
+    this._clipTimeLabel = new Date(slot.startTime * 1000).toLocaleTimeString();
+  }
+
+  private _switchToLive(): void {
+    this._selectedEvent = null;
+    this._selectedRecording = null;
+  }
+
+  private async _setTalking(enabled: boolean): Promise<void> {
+    if (!this._webrtc) return;
+    const ok = await this._webrtc.setTalkEnabled(enabled);
+    this._talking = ok;
+    if (ok && this._muted) {
+      this._muted = false;
+    }
+  }
+
+  private async _onTalkClick(): Promise<void> {
+    if ((this._config.talk_mode ?? 'toggle') !== 'toggle') return;
+    await this._setTalking(!this._talking);
+  }
+
+  private async _onTalkPointerDown(): Promise<void> {
+    if ((this._config.talk_mode ?? 'toggle') !== 'hold') return;
+    await this._setTalking(true);
+  }
+
+  private async _onTalkPointerUp(): Promise<void> {
+    if ((this._config.talk_mode ?? 'toggle') !== 'hold') return;
+    await this._setTalking(false);
+  }
+
+  private _toggleMute(): void {
+    this._muted = !this._muted;
+  }
+
+  private async _toggleRetain(event: FrigateEvent): Promise<void> {
+    if (!this._instanceId) return;
+    const nextRetain = !event.retain_indefinitely;
+    try {
+      await retainFrigateEvent(this.hass, this._instanceId, event.id, nextRetain);
+      event.retain_indefinitely = nextRetain;
+      this.requestUpdate();
+    } catch (err) {
+      console.warn('[frigate-doorbell-card] Failed to toggle retain:', err);
+    }
+  }
+
+  private async _describeEvent(event: FrigateEvent): Promise<void> {
+    if (!this._config.ai_provider || this._config.ai_provider === 'none') return;
+    this._aiLoadingId = event.id;
+    const desc = await describeEventWithAi(
+      this.hass,
+      event,
+      this._config.ai_provider,
+      this._config.ai_entity,
+      this._config.ai_prompt,
+    );
+    this._aiLoadingId = null;
+    if (desc) {
+      this._aiCache.set(event.id, desc);
+      event._aiDescription = desc;
+      this.requestUpdate();
+    }
+  }
+
+  private _onClipTimeUpdate(): void {
+    const vid = this._clipVideoEl;
+    if (!vid || !vid.duration) return;
+    const baseStart = this._selectedEvent?.start_time ?? this._selectedRecording?.startTime;
+    if (!baseStart) return;
+    this._clipProgress = (vid.currentTime / vid.duration) * 100;
+    this._clipTimeLabel = new Date((baseStart + vid.currentTime) * 1000).toLocaleTimeString();
+  }
+
+  private _seekClip(e: MouseEvent): void {
+    const vid = this._clipVideoEl;
+    const target = e.currentTarget as HTMLElement;
+    if (!vid || !vid.duration) return;
+    const rect = target.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    vid.currentTime = ratio * vid.duration;
+  }
+
+  private _formatDayHeader(epochSec: number): string {
+    const d = new Date(epochSec * 1000);
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+
+    if (d.toDateString() === today.toDateString()) return 'Today';
+    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  private _formatDuration(ev: FrigateEvent): string {
+    if (!ev.end_time) return 'Live';
+    const secs = Math.max(1, Math.round(ev.end_time - ev.start_time));
+    return `${secs} sec`;
+  }
+
+  private _dateButtonLabel(): string {
+    if (!this._selectedDate) return 'Today';
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (this._selectedDate === todayIso) return 'Today';
+    return new Date(`${this._selectedDate}T12:00:00`).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    });
+  }
+
+  private _renderGroupedList() {
+    if (this._events.length === 0) {
+      return html`<div class="empty-state">No recorded events for this selection.</div>`;
+    }
+
+    let lastGroup = '';
+    return this._events.map((ev) => {
+      const group = this._formatDayHeader(ev.start_time);
+      const showHeader = group !== lastGroup;
+      lastGroup = group;
+
+      const isSelected = this._selectedEvent?.id === ev.id;
+      const timeStr = new Date(ev.start_time * 1000).toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+      const thumbUrl = this._instanceId
+        ? getEventThumbnailUrl(this.hass, this._instanceId, ev.id)
+        : '';
+      const aiText = ev.data?.description ?? ev._aiDescription;
+
+      return html`
+        ${showHeader ? html`<div class="day-header">${group}</div>` : null}
+        <div
+          class="event-card ${isSelected ? 'selected' : ''}"
+          @click=${() => void this._selectEvent(ev)}
+        >
+          <img class="event-thumb" src=${thumbUrl} alt=${ev.label} loading="lazy" />
+          <div class="event-meta">
+            <div class="event-title">${ev.label}${ev.sub_label ? ` · ${ev.sub_label}` : ''}</div>
+            ${aiText ? html`<div class="event-ai">${aiText}</div>` : null}
+            <div class="event-sub">${timeStr} · ${this._formatDuration(ev)}</div>
+          </div>
+          ${isSelected
+            ? html`
+                <button
+                  class="event-more-btn"
+                  title=${ev.retain_indefinitely ? 'Unstar / unretain clip' : 'Star / retain clip'}
+                  @click=${(e: Event) => {
+                    e.stopPropagation();
+                    void this._toggleRetain(ev);
+                  }}
+                >
+                  <ha-icon
+                    icon=${ev.retain_indefinitely ? 'mdi:star' : 'mdi:star-outline'}
+                    style="--mdc-icon-size: 18px;"
+                  ></ha-icon>
+                </button>
+                ${this._config.ai_provider && this._config.ai_provider !== 'none'
+                  ? html`
+                      <button
+                        class="event-more-btn"
+                        title="Regenerate AI description"
+                        @click=${(e: Event) => {
+                          e.stopPropagation();
+                          void this._describeEvent(ev);
+                        }}
+                      >
+                        ${this._aiLoadingId === ev.id ? '…' : '✨'}
+                      </button>
+                    `
+                  : null}
+              `
+            : null}
+        </div>
+      `;
+    });
+  }
+
+  render() {
+    if (!this._config) return null;
+
+    const isLive = this._selectedEvent === null && this._selectedRecording === null;
+    const cameraName =
+      this._config.frigate_camera_name || inferFrigateCameraName(this._config.camera_entity);
+
+    let clipUrl = '';
+    if (this._instanceId) {
+      if (this._selectedEvent) {
+        clipUrl = getEventClipUrl(this.hass, this._instanceId, this._selectedEvent.id);
+      } else if (this._selectedRecording) {
+        clipUrl = getRecordingClipUrl(
+          this.hass,
+          this._instanceId,
+          cameraName,
+          this._selectedRecording.startTime,
+          this._selectedRecording.endTime,
+        );
+      }
+    }
+
+    const talkMode = this._config.talk_mode ?? 'toggle';
+
+    return html`
+      <ha-card>
+        <div class="video-stage">
+          ${isLive
+            ? html`<video
+                id="live-video"
+                autoplay
+                playsinline
+                .muted=${this._muted}
+              ></video>`
+            : html`<video
+                id="clip-video"
+                src=${clipUrl}
+                autoplay
+                playsinline
+                .muted=${this._muted}
+                @timeupdate=${this._onClipTimeUpdate}
+                @ended=${this._switchToLive}
+              ></video>`}
+
+          <div class="top-overlay">
+            <div class="status-pill">
+              ${isLive
+                ? html`<span class="live-dot"></span><span>Live</span>`
+                : html`<span>${this._clipTimeLabel}</span>`}
+            </div>
+            <div class="overlay-actions">
+              <button
+                class="icon-pill-btn"
+                @click=${this._toggleMute}
+                title=${this._muted ? 'Unmute audio' : 'Mute audio'}
+              >
+                <ha-icon icon=${this._muted ? 'mdi:volume-off' : 'mdi:volume-high'}></ha-icon>
+              </button>
+            </div>
+          </div>
+
+          ${!isLive
+            ? html`
+                <div class="clip-scrubber" @click=${this._seekClip}>
+                  <div class="clip-scrubber-track">
+                    <div class="clip-scrubber-fill" style="width: ${this._clipProgress}%">
+                      <div class="clip-scrubber-thumb"></div>
+                    </div>
+                  </div>
+                </div>
+              `
+            : null}
+        </div>
+
+        ${this._error ? html`<div class="banner-error">${this._error}</div>` : null}
+
+        <div class="toolbar">
+          <button class="date-btn" @click=${() => (this._calendarOpen = true)}>
+            <ha-icon icon="mdi:calendar-today" style="--mdc-icon-size: 18px;"></ha-icon>
+            <span>${this._dateButtonLabel()}</span>
+          </button>
+
+          <div class="toolbar-icons">
+            <button
+              class="tool-btn ${this._showFilters ? 'active' : ''}"
+              title="Filter detections"
+              @click=${() => (this._showFilters = !this._showFilters)}
+            >
+              <ha-icon icon="mdi:filter-variant" style="--mdc-icon-size: 20px;"></ha-icon>
+            </button>
+
+            <button
+              class="tool-btn"
+              title="Toggle timeline / list view"
+              @click=${() =>
+                (this._viewMode = this._viewMode === 'list' ? 'timeline' : 'list')}
+            >
+              <ha-icon
+                icon=${this._viewMode === 'list' ? 'mdi:timeline-text-outline' : 'mdi:view-list'}
+                style="--mdc-icon-size: 20px;"
+              ></ha-icon>
+            </button>
+          </div>
+        </div>
+
+        ${this._showFilters
+          ? html`
+              <div class="filter-bar">
+                ${[null, 'person', 'vehicle', 'car', 'package', 'dog', 'cat'].map(
+                  (label) => html`
+                    <button
+                      class="filter-chip ${this._selectedLabel === label ? 'selected' : ''}"
+                      @click=${() => {
+                        this._selectedLabel = label;
+                        void this._loadEvents();
+                      }}
+                    >
+                      ${label ? label : 'All'}
+                    </button>
+                  `,
+                )}
+              </div>
+            `
+          : null}
+
+        <div class="feed-scroll">
+          ${this._viewMode === 'list'
+            ? this._renderGroupedList()
+            : html`
+                <fdc-timeline-view
+                  .hass=${this.hass}
+                  .instanceId=${this._instanceId ?? ''}
+                  .events=${this._events}
+                  .recordings=${this._recordings}
+                  .selectedEventId=${this._selectedEvent?.id ?? ''}
+                  .selectedRecordingStart=${this._selectedRecording?.startTime ?? 0}
+                  @event-selected=${(e: CustomEvent<{ event: FrigateEvent }>) =>
+                    void this._selectEvent(e.detail.event)}
+                  @recording-selected=${(e: CustomEvent<RecordingSlot>) =>
+                    void this._selectRecordingSlot(e.detail)}
+                ></fdc-timeline-view>
+              `}
+        </div>
+
+        <div class="floating-controls">
+          ${isLive
+            ? this._config.two_way_audio !== false
+              ? html`
+                  <button
+                    class="primary-pill-btn ${this._talking ? 'talking' : ''}"
+                    @click=${this._onTalkClick}
+                    @pointerdown=${this._onTalkPointerDown}
+                    @pointerup=${this._onTalkPointerUp}
+                    @pointercancel=${this._onTalkPointerUp}
+                  >
+                    <ha-icon
+                      icon=${this._talking ? 'mdi:microphone' : 'mdi:microphone-outline'}
+                      style="--mdc-icon-size: 20px;"
+                    ></ha-icon>
+                    <span>
+                      ${this._talking
+                        ? 'Talking'
+                        : talkMode === 'hold'
+                          ? 'Hold to Talk'
+                          : 'Talk'}
+                    </span>
+                  </button>
+                `
+              : null
+            : html`
+                <button class="primary-pill-btn" @click=${this._switchToLive}>
+                  <ha-icon icon="mdi:chevron-up" style="--mdc-icon-size: 20px;"></ha-icon>
+                  <span>Live</span>
+                </button>
+              `}
+
+          <button
+            class="menu-circle-btn"
+            title="Refresh events"
+            @click=${() => void this._loadEvents()}
+          >
+            <ha-icon icon="mdi:menu" style="--mdc-icon-size: 20px;"></ha-icon>
+          </button>
+        </div>
+
+        <fdc-calendar-sheet
+          .open=${this._calendarOpen}
+          .selectedDate=${this._selectedDate}
+          .activeDays=${this._activeDays}
+          @close=${() => (this._calendarOpen = false)}
+          @date-selected=${(e: CustomEvent<{ date: string }>) => {
+            this._selectedDate = e.detail.date;
+            this._calendarOpen = false;
+            void this._loadEvents();
+          }}
+        ></fdc-calendar-sheet>
+      </ha-card>
+    `;
+  }
+}
+
+declare global {
+  interface Window {
+    customCards?: Array<Record<string, unknown>>;
+  }
+}
+
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: 'frigate-doorbell-card',
+  name: 'Frigate Doorbell Card',
+  description:
+    'Google Home / Nest-style Frigate doorbell & camera card with two-way audio, timeline, calendar, and optional AI.',
+  preview: true,
+});

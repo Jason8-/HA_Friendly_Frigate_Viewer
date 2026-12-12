@@ -233,6 +233,44 @@ export const cardStyles = css`
     font-weight: 600;
   }
 
+  .search-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 14px 8px;
+    padding: 6px 12px;
+    background: var(--hffv-surface);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 12px;
+    flex-shrink: 0;
+  }
+
+  .search-input {
+    flex: 1;
+    background: transparent;
+    border: none;
+    outline: none;
+    color: var(--hffv-text);
+    font-size: 14px;
+    font-family: inherit;
+    min-width: 0;
+  }
+
+  .search-input::placeholder {
+    color: var(--hffv-text-muted);
+  }
+
+  .search-clear-btn {
+    background: transparent;
+    border: none;
+    color: var(--hffv-text-muted);
+    cursor: pointer;
+    padding: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
   /* Scrollable Event Feed */
   .feed-scroll {
     flex: 1;

@@ -85,7 +85,10 @@ export interface FrigateEvent {
 
 export interface FrigateEventSummaryDay {
   day: string; // YYYY-MM-DD
-  events: number;
+  count?: number;
+  events?: number;
+  camera?: string;
+  label?: string;
   zones?: string[];
   labels?: string[];
 }

@@ -4,7 +4,8 @@ export const cardStyles = css`
   :host {
     display: block;
     height: 100%;
-    container-type: inline-size;
+    margin: 0;
+    padding: 0;
     --hffv-bg: #121316;
     --hffv-surface: #1e2025;
     --hffv-surface-active: #d3d5da;
@@ -27,7 +28,7 @@ export const cardStyles = css`
     position: relative;
     display: flex;
     flex-direction: column;
-    height: var(--hffv-card-height, calc(100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    height: var(--hffv-card-height, calc(100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
     min-height: 460px;
   }
 
@@ -77,7 +78,6 @@ export const cardStyles = css`
     align-items: center;
     gap: 8px;
     background: var(--hffv-pill-bg);
-    backdrop-filter: blur(8px);
     color: #fff;
     padding: 6px 12px;
     border-radius: 999px;
@@ -103,10 +103,10 @@ export const cardStyles = css`
   .icon-pill-btn {
     width: 36px;
     height: 36px;
+    padding: 0;
     border-radius: 50%;
     border: none;
     background: var(--hffv-pill-bg);
-    backdrop-filter: blur(8px);
     color: #fff;
     display: grid;
     place-items: center;
@@ -192,6 +192,7 @@ export const cardStyles = css`
   .tool-btn {
     width: 38px;
     height: 38px;
+    padding: 0;
     border-radius: 50%;
     border: none;
     background: var(--hffv-surface);
@@ -353,6 +354,7 @@ export const cardStyles = css`
   .event-more-btn {
     width: 34px;
     height: 34px;
+    padding: 0;
     border-radius: 50%;
     border: none;
     background: #fff;
@@ -421,6 +423,7 @@ export const cardStyles = css`
   .menu-circle-btn {
     width: 46px;
     height: 46px;
+    padding: 0;
     border-radius: 50%;
     border: none;
     background: #f1f3f4;
@@ -447,34 +450,30 @@ export const cardStyles = css`
     text-align: center;
   }
 
-  /* Desktop / wide container split layout (placed after base rules to win cascade) */
-  @container (max-width: 719px) {
-    ha-card.search-focused .video-stage {
-      display: none;
-    }
+  /* Mobile search collapse & Desktop split layout (driven by ResizeObserver .wide class) */
+  ha-card:not(.wide).search-focused .video-stage {
+    display: none;
   }
 
-  @container (min-width: 720px) {
-    ha-card {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) 390px;
-      grid-template-rows: 1fr;
-      height: var(--hffv-card-height, calc(100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-    }
+  ha-card.wide {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 390px;
+    grid-template-rows: 1fr;
+    height: var(--hffv-card-height, calc(100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+  }
 
-    .video-stage {
-      height: 100%;
-      max-height: 100%;
-      aspect-ratio: auto;
-    }
+  ha-card.wide .video-stage {
+    height: 100%;
+    max-height: 100%;
+    aspect-ratio: auto;
+  }
 
-    .history-pane {
-      height: 100%;
-      border-left: 1px solid rgba(255, 255, 255, 0.08);
-    }
+  ha-card.wide .history-pane {
+    height: 100%;
+    border-left: 1px solid rgba(255, 255, 255, 0.08);
+  }
 
-    .floating-controls {
-      left: calc((100% - 390px) / 2);
-    }
+  ha-card.wide .floating-controls {
+    left: calc((100% - 390px) / 2);
   }
 `;

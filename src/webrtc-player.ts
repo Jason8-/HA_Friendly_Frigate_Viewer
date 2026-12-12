@@ -64,6 +64,9 @@ export async function startWebRtcStream(
     if (videoEl.srcObject !== remoteStream) {
       videoEl.srcObject = remoteStream;
     }
+    void videoEl.play().catch(() => {
+      // Autoplay may be blocked until user interaction if unmuted
+    });
   };
 
   let sessionId = '';

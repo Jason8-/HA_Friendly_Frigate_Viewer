@@ -12,6 +12,9 @@ export class FdcCalendarSheet extends LitElement {
   @state() private viewMonth = new Date().getMonth(); // 0-indexed
   @state() private _dragOffsetY = 0;
   @state() private _dragOffsetX = 0;
+  @state() private _dragOffsetXUnit: 'px' | '%' = 'px';
+  @state() private _gridOpacity = 1;
+  @state() private _gridTransition = 'transform 0.22s cubic-bezier(0, 0, 0.2, 1), opacity 0.18s ease';
   @state() private _dragging = false;
 
   private _dragStartX = 0;
@@ -21,6 +24,7 @@ export class FdcCalendarSheet extends LitElement {
   private _dragCaptured = false;
   private _wheelAccumX = 0;
   private _wheelCooldownUntil = 0;
+  private _animTimer: number | null = null;
 
   static styles = css`
     .backdrop {
@@ -110,16 +114,20 @@ export class FdcCalendarSheet extends LitElement {
       pointer-events: none;
     }
 
+    .grid-viewport {
+      overflow: hidden;
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(7, 1fr);
       gap: 6px;
       text-align: center;
-      transition: transform 0.18s ease;
+      will-change: transform, opacity;
     }
 
     .grid.dragging {
-      transition: none;
+      transition: none !important;
     }
 
     .weekday {
@@ -213,24 +221,63 @@ export class FdcCalendarSheet extends LitElement {
     return this.viewYear * 12 + this.viewMonth < max.year * 12 + max.month;
   }
 
+  private _animateMonthChange(direction: 1 | -1) {
+    if (this._animTimer !== null) {
+      window.clearTimeout(this._animTimer);
+      this._animTimer = null;
+    }
+
+    // Slide current month out in the direction of travel
+    this._gridTransition = 'transform 0.15s cubic-bezier(0.4, 0, 1, 1), opacity 0.13s ease';
+    this._dragOffsetXUnit = '%';
+    this._dragOffsetX = direction === 1 ? -100 : 100;
+    this._gridOpacity = 0;
+
+    this._animTimer = window.setTimeout(() => {
+      this._animTimer = null;
+      if (direction === 1) {
+        if (this.viewMonth === 11) {
+          this.viewMonth = 0;
+          this.viewYear += 1;
+        } else {
+          this.viewMonth += 1;
+        }
+      } else {
+        if (this.viewMonth === 0) {
+          this.viewMonth = 11;
+          this.viewYear -= 1;
+        } else {
+          this.viewMonth -= 1;
+        }
+      }
+
+      // Position new month on the incoming side without transition
+      this._gridTransition = 'none';
+      this._dragOffsetXUnit = '%';
+      this._dragOffsetX = direction === 1 ? 65 : -65;
+      this._gridOpacity = 0;
+
+      // Slide new month smoothly into place on the next frame
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          this._gridTransition =
+            'transform 0.22s cubic-bezier(0, 0, 0.2, 1), opacity 0.18s ease';
+          this._dragOffsetXUnit = 'px';
+          this._dragOffsetX = 0;
+          this._gridOpacity = 1;
+        });
+      });
+    }, 145);
+  }
+
   private _prevMonth() {
     if (!this._canPrevMonth()) return;
-    if (this.viewMonth === 0) {
-      this.viewMonth = 11;
-      this.viewYear -= 1;
-    } else {
-      this.viewMonth -= 1;
-    }
+    this._animateMonthChange(-1);
   }
 
   private _nextMonth() {
     if (!this._canNextMonth()) return;
-    if (this.viewMonth === 11) {
-      this.viewMonth = 0;
-      this.viewYear += 1;
-    } else {
-      this.viewMonth += 1;
-    }
+    this._animateMonthChange(1);
   }
 
   private _selectDay(dateStr: string) {
@@ -244,8 +291,14 @@ export class FdcCalendarSheet extends LitElement {
   }
 
   private _close() {
+    if (this._animTimer !== null) {
+      window.clearTimeout(this._animTimer);
+      this._animTimer = null;
+    }
     this._dragOffsetY = 0;
     this._dragOffsetX = 0;
+    this._dragOffsetXUnit = 'px';
+    this._gridOpacity = 1;
     this._dragAxis = 'none';
     this._dragging = false;
     this._pointerActive = false;
@@ -291,9 +344,11 @@ export class FdcCalendarSheet extends LitElement {
     }
 
     if (this._dragAxis === 'x') {
-      const minX = this._canNextMonth() ? -120 : 0;
-      const maxX = this._canPrevMonth() ? 120 : 0;
+      const minX = this._canNextMonth() ? -220 : 0;
+      const maxX = this._canPrevMonth() ? 220 : 0;
+      this._dragOffsetXUnit = 'px';
       this._dragOffsetX = Math.max(minX, Math.min(maxX, dx));
+      this._gridOpacity = Math.max(0.35, 1 - Math.abs(this._dragOffsetX) / 360);
     } else if (this._dragAxis === 'y') {
       this._dragOffsetY = Math.max(0, dy);
     }
@@ -310,17 +365,28 @@ export class FdcCalendarSheet extends LitElement {
     this._dragging = false;
     this._dragCaptured = false;
     this._dragAxis = 'none';
-    this._dragOffsetX = 0;
 
     if (wasDragging && axis === 'x') {
-      if (offsetX <= -50) {
+      if (offsetX <= -50 && this._canNextMonth()) {
         this._nextMonth();
-      } else if (offsetX >= 50) {
+        this._dragOffsetY = 0;
+        return;
+      } else if (offsetX >= 50 && this._canPrevMonth()) {
         this._prevMonth();
+        this._dragOffsetY = 0;
+        return;
       }
+      this._gridTransition = 'transform 0.2s cubic-bezier(0, 0, 0.2, 1), opacity 0.16s ease';
+      this._dragOffsetXUnit = 'px';
+      this._dragOffsetX = 0;
+      this._gridOpacity = 1;
     } else if (wasDragging && axis === 'y' && offsetY > 80) {
       this._close();
       return;
+    } else {
+      this._dragOffsetXUnit = 'px';
+      this._dragOffsetX = 0;
+      this._gridOpacity = 1;
     }
     this._dragOffsetY = 0;
   }
@@ -405,27 +471,29 @@ export class FdcCalendarSheet extends LitElement {
             </button>
           </div>
 
-          <div
-            class="grid ${this._dragging && this._dragAxis === 'x' ? 'dragging' : ''}"
-            style="transform: translateX(${this._dragOffsetX}px)"
-          >
-            ${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => html`<div class="weekday">${d}</div>`)}
-            ${cells.map((day) => {
-              if (!day) return html`<div></div>`;
-              const mm = String(this.viewMonth + 1).padStart(2, '0');
-              const dd = String(day).padStart(2, '0');
-              const iso = `${this.viewYear}-${mm}-${dd}`;
-              const hasEvents = activeSet.has(iso);
-              const isSelected = iso === this.selectedDate;
-              return html`
-                <button
-                  class="day-cell ${hasEvents ? 'has-events' : ''} ${isSelected ? 'selected' : ''}"
-                  @click=${() => this._selectDay(iso)}
-                >
-                  ${day}
-                </button>
-              `;
-            })}
+          <div class="grid-viewport">
+            <div
+              class="grid ${this._dragging && this._dragAxis === 'x' ? 'dragging' : ''}"
+              style="transform: translateX(${this._dragOffsetX}${this._dragOffsetXUnit}); opacity: ${this._gridOpacity}; transition: ${this._gridTransition};"
+            >
+              ${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => html`<div class="weekday">${d}</div>`)}
+              ${cells.map((day) => {
+                if (!day) return html`<div></div>`;
+                const mm = String(this.viewMonth + 1).padStart(2, '0');
+                const dd = String(day).padStart(2, '0');
+                const iso = `${this.viewYear}-${mm}-${dd}`;
+                const hasEvents = activeSet.has(iso);
+                const isSelected = iso === this.selectedDate;
+                return html`
+                  <button
+                    class="day-cell ${hasEvents ? 'has-events' : ''} ${isSelected ? 'selected' : ''}"
+                    @click=${() => this._selectDay(iso)}
+                  >
+                    ${day}
+                  </button>
+                `;
+              })}
+            </div>
           </div>
         </div>
       </div>

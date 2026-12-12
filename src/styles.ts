@@ -51,6 +51,14 @@ export const cardStyles = css`
     overflow: hidden;
   }
 
+  .video-zoom-layer {
+    width: 100%;
+    height: 100%;
+    transform-origin: center center;
+    touch-action: none;
+    will-change: transform;
+  }
+
   .video-stage video,
   .video-stage img {
     width: 100%;

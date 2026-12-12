@@ -9,6 +9,10 @@ export class FdcCalendarSheet extends LitElement {
 
   @state() private viewYear = new Date().getFullYear();
   @state() private viewMonth = new Date().getMonth(); // 0-indexed
+  @state() private _dragOffsetY = 0;
+  @state() private _dragging = false;
+
+  private _dragStartY = 0;
 
   static styles = css`
     .backdrop {
@@ -26,17 +30,32 @@ export class FdcCalendarSheet extends LitElement {
       color: #f1f3f4;
       border-top-left-radius: 22px;
       border-top-right-radius: 22px;
-      padding: 10px 18px 22px;
+      padding: 4px 18px 22px;
       box-sizing: border-box;
       box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.5);
+      touch-action: none;
+      transition: transform 0.2s ease;
+    }
+
+    .sheet.dragging {
+      transition: none;
+    }
+
+    .handle-bar {
+      width: 100%;
+      padding: 10px 0 14px;
+      display: flex;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      cursor: grab;
     }
 
     .handle {
-      width: 36px;
+      width: 40px;
       height: 4px;
       border-radius: 2px;
-      background: #5f6368;
-      margin: 0 auto 14px;
+      background: #75797f;
     }
 
     .sheet-title {
@@ -150,7 +169,31 @@ export class FdcCalendarSheet extends LitElement {
   }
 
   private _close() {
+    this._dragOffsetY = 0;
+    this._dragging = false;
     this.dispatchEvent(new CustomEvent('close', { bubbles: true, composed: true }));
+  }
+
+  private _onPointerDown(e: PointerEvent) {
+    this._dragging = true;
+    this._dragStartY = e.clientY;
+    this._dragOffsetY = 0;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  private _onPointerMove(e: PointerEvent) {
+    if (!this._dragging) return;
+    this._dragOffsetY = Math.max(0, e.clientY - this._dragStartY);
+  }
+
+  private _onPointerUp() {
+    if (!this._dragging) return;
+    this._dragging = false;
+    if (this._dragOffsetY > 80) {
+      this._close();
+    } else {
+      this._dragOffsetY = 0;
+    }
   }
 
   render() {
@@ -171,8 +214,24 @@ export class FdcCalendarSheet extends LitElement {
 
     return html`
       <div class="backdrop" @click=${this._close}>
-        <div class="sheet" @click=${(e: Event) => e.stopPropagation()}>
-          <div class="handle"></div>
+        <div
+          class="sheet ${this._dragging ? 'dragging' : ''}"
+          style="transform: translateY(${this._dragOffsetY}px)"
+          @click=${(e: Event) => e.stopPropagation()}
+          @pointerdown=${this._onPointerDown}
+          @pointermove=${this._onPointerMove}
+          @pointerup=${this._onPointerUp}
+          @pointercancel=${this._onPointerUp}
+        >
+          <button
+            class="handle-bar"
+            aria-label="Minimize calendar"
+            @click=${() => {
+              if (this._dragOffsetY < 6) this._close();
+            }}
+          >
+            <div class="handle"></div>
+          </button>
           <div class="sheet-title">Select Date</div>
 
           <div class="month-row">

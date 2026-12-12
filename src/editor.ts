@@ -57,6 +57,10 @@ export class FrigateDoorbellCardEditor extends LitElement {
         selector: { text: {} },
       },
       {
+        name: 'fill_height',
+        selector: { boolean: {} },
+      },
+      {
         name: 'two_way_audio',
         selector: { boolean: {} },
       },
@@ -143,6 +147,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       camera_entity: 'Camera Entity (Frigate)',
       doorbell_entity: 'Doorbell Press Sensor (Optional)',
       frigate_camera_name: 'Frigate Camera Name Override (Optional)',
+      fill_height: 'Fill Available Screen Height',
       two_way_audio: 'Enable Two-Way Audio (WebRTC / HTTPS required)',
       talk_mode: 'Talk Button Behavior',
       default_muted: 'Start Live Feed Muted',

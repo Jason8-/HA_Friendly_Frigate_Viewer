@@ -106,7 +106,7 @@ export async function startWebRtcStream(
 
     if (enabled) {
       if (!navigator.mediaDevices?.getUserMedia) {
-        console.warn('[frigate-doorbell-card] Microphone requires HTTPS / secure context.');
+        console.warn('[ha-friendly-frigate-viewer] Microphone requires HTTPS / secure context.');
         return false;
       }
       if (!localAudioTrack) {

@@ -159,6 +159,17 @@ export class FdcTimelineView extends LitElement {
     }
   `;
 
+  private _formatDayHeader(epochSec: number): string {
+    const d = new Date(epochSec * 1000);
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(today.getDate() - 1);
+
+    if (d.toDateString() === today.toDateString()) return 'Today';
+    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
   private _selectEvent(event: FrigateEvent) {
     this.dispatchEvent(
       new CustomEvent('event-selected', {
@@ -224,6 +235,7 @@ export class FdcTimelineView extends LitElement {
       <div class="timeline-container">
         ${items.map((item) => {
           const dt = new Date(item.time * 1000);
+          const dayLabel = this._formatDayHeader(item.time);
           const hourStr = dt.toLocaleTimeString([], { hour: 'numeric' });
           const showHour = hourStr !== lastHour;
           lastHour = hourStr;
@@ -234,6 +246,7 @@ export class FdcTimelineView extends LitElement {
             return html`
               <div
                 class="timeline-row slot-row ${isSelected ? 'selected' : ''}"
+                data-day=${dayLabel}
                 @click=${() => this._selectRecordingSlot(item.slot)}
               >
                 <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>
@@ -252,6 +265,7 @@ export class FdcTimelineView extends LitElement {
           return html`
             <div
               class="timeline-row ${isSelected ? 'selected' : ''}"
+              data-day=${dayLabel}
               @click=${() => this._selectEvent(ev)}
             >
               <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>

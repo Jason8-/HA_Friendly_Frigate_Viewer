@@ -68,11 +68,13 @@ interface Go2RtcProducer {
 }
 
 function producerHasTwoWayAudio(p: Go2RtcProducer): boolean {
+  if (typeof p.url === 'string' && p.url.toLowerCase().startsWith('onvif://')) {
+    return true;
+  }
   if (Array.isArray(p.medias) && p.medias.length > 0) {
     return p.medias.some((m) => /\baudio\b.*\b(recvonly|sendrecv)\b/i.test(m));
   }
-  // Lazy/unconnected ONVIF producer before first consumer connects
-  return typeof p.url === 'string' && p.url.toLowerCase().startsWith('onvif://');
+  return false;
 }
 
 /**
@@ -86,22 +88,35 @@ export async function inspectGo2RtcTwoWayAudio(
 ): Promise<Go2RtcStreamInfo> {
   try {
     const accessToken = hass?.auth?.data?.access_token;
-    const url = hass.hassUrl(
-      `/api/frigate/${encodeURIComponent(instanceId)}/go2rtc/streams`,
-    );
-    const resp = await fetch(url, {
-      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-    });
-    if (!resp.ok) {
+    const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
+    let streams: Record<string, { producers?: Go2RtcProducer[] }> | null = null;
+
+    for (const suffix of ['go2rtc/api/streams', 'go2rtc/streams']) {
+      try {
+        const url = hass.hassUrl(
+          `/api/frigate/${encodeURIComponent(instanceId)}/${suffix}`,
+        );
+        const resp = await fetch(url, { headers });
+        if (resp.ok) {
+          streams = (await resp.json()) as Record<
+            string,
+            { producers?: Go2RtcProducer[] }
+          >;
+          break;
+        }
+      } catch {
+        // try next endpoint
+      }
+    }
+
+    if (!streams) {
+      console.warn('[ha-friendly-frigate-viewer] Unable to fetch go2rtc streams list');
       return { streamName: cameraName, supportsTwoWayAudio: false };
     }
-    const streams = (await resp.json()) as Record<
-      string,
-      { producers?: Go2RtcProducer[] }
-    >;
 
     const primary = streams[cameraName];
     if (primary?.producers?.some(producerHasTwoWayAudio)) {
+      console.info('[ha-friendly-frigate-viewer] Two-way audio detected on primary stream:', cameraName);
       return { streamName: cameraName, supportsTwoWayAudio: true };
     }
 
@@ -109,12 +124,14 @@ export async function inspectGo2RtcTwoWayAudio(
     const liveCandidate = Object.keys(streams).find(
       (name) =>
         name.toLowerCase().startsWith(`${cameraName.toLowerCase()}_`) &&
-        streams[name]?.producers?.some(producerHasTwoWayAudio),
+        streams![name]?.producers?.some(producerHasTwoWayAudio),
     );
     if (liveCandidate) {
+      console.info('[ha-friendly-frigate-viewer] Switching to two-way audio stream:', liveCandidate);
       return { streamName: liveCandidate, supportsTwoWayAudio: true };
     }
 
+    console.info('[ha-friendly-frigate-viewer] No two-way audio producer found for:', cameraName);
     return { streamName: cameraName, supportsTwoWayAudio: false };
   } catch {
     return { streamName: cameraName, supportsTwoWayAudio: false };

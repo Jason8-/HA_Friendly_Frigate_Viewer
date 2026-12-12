@@ -420,6 +420,7 @@ export class FrigateDoorbellCard extends LitElement {
         },
         this._config.go2rtc_url,
         cameraName,
+        this._instanceId,
       );
       this._liveVideoEl.onloadeddata = () => {
         this._webrtcConnected = true;

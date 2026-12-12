@@ -132,40 +132,57 @@ export async function startWebRtcStream(
     );
   };
 
-  const wsUrls: string[] = [];
+  const wsEntries: Array<{ url: string; route?: string }> = [];
   const cleanGo2rtc = go2rtcUrl?.trim().replace(/\/+$/, '');
   if (cleanGo2rtc && /^https?:/i.test(cleanGo2rtc) && streamName) {
     const resolved = new URL(`${cleanGo2rtc}/api/ws?src=${encodeURIComponent(streamName)}`);
     resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrls.push(resolved.toString());
+    wsEntries.push({ url: resolved.toString() });
   } else if (instanceId && streamName) {
-    for (const proxyRoute of ['webrtc/api/ws', 'go2rtc/ws/api/ws', 'go2rtc/ws/ws']) {
-      try {
-        const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}?src=${encodeURIComponent(streamName)}`;
-        const signed = await hass.callWS<{ path: string }>({
-          type: 'auth/sign_path',
-          path: basePath,
-        });
-        const resolved = new URL(
-          hass.hassUrl(signed.path),
-          window.location.origin,
-        );
-        resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-        wsUrls.push(resolved.toString());
-      } catch {
-        // Skip failed sign_path
-      }
+    const baseRoutes = ['webrtc/api/ws', 'go2rtc/ws/api/ws', 'go2rtc/ws/ws'];
+    let cachedRoute: string | null = null;
+    try {
+      cachedRoute = localStorage.getItem(`hffv_webrtc_route_${instanceId}`);
+    } catch {
+      // Ignore storage errors
+    }
+    const orderedRoutes =
+      cachedRoute && baseRoutes.includes(cachedRoute)
+        ? [cachedRoute, ...baseRoutes.filter((r) => r !== cachedRoute)]
+        : baseRoutes;
+
+    const signedEntries = await Promise.all(
+      orderedRoutes.map(async (proxyRoute) => {
+        try {
+          const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}?src=${encodeURIComponent(streamName)}`;
+          const signed = await hass.callWS<{ path: string }>({
+            type: 'auth/sign_path',
+            path: basePath,
+          });
+          const resolved = new URL(
+            hass.hassUrl(signed.path),
+            window.location.origin,
+          );
+          resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+          return { url: resolved.toString(), route: proxyRoute };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    for (const entry of signedEntries) {
+      if (entry) wsEntries.push(entry);
     }
   }
 
   const connectWsAt = (index: number) => {
     if (closed) return;
-    if (index >= wsUrls.length) {
+    if (index >= wsEntries.length) {
       void startHaNativeWebRtc();
       return;
     }
 
-    const wsUrl = wsUrls[index];
+    const { url: wsUrl, route } = wsEntries[index];
     ws = new WebSocket(wsUrl);
 
     pc.onicecandidate = (event) => {
@@ -188,6 +205,13 @@ export async function startWebRtcStream(
       const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
       if (msg.type === 'webrtc/answer' && msg.value) {
         answered = true;
+        if (instanceId && route) {
+          try {
+            localStorage.setItem(`hffv_webrtc_route_${instanceId}`, route);
+          } catch {
+            // Ignore storage errors
+          }
+        }
         const sdpOk = sdpAnswerAcceptsAudio(msg.value);
         supportsTwoWayAudio =
           enableTwoWayAudio &&
@@ -224,7 +248,7 @@ export async function startWebRtcStream(
     ws.onclose = tryNext;
   };
 
-  if (wsUrls.length > 0) {
+  if (wsEntries.length > 0) {
     connectWsAt(0);
   } else {
     await startHaNativeWebRtc();

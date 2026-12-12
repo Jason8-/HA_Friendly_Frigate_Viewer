@@ -14,6 +14,7 @@ import {
   getEventThumbnailUrl,
   getRecordingClipUrl,
   inferFrigateCameraName,
+  inspectGo2RtcTwoWayAudio,
   resolveEventClipUrl,
   retainFrigateEvent,
   subscribeFrigateEvents,
@@ -527,6 +528,13 @@ export class FrigateDoorbellCard extends LitElement {
       const cameraName =
         this._config.frigate_camera_name ||
         inferFrigateCameraName(this._config.camera_entity, this.hass);
+      let streamName = cameraName;
+      let verifiedTwoWay: boolean | undefined;
+      if (this._instanceId && !this._config.go2rtc_url) {
+        const info = await inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName);
+        streamName = info.streamName;
+        verifiedTwoWay = info.supportsTwoWayAudio;
+      }
       this._webrtc = await startWebRtcStream(
         this.hass,
         this._config.camera_entity,
@@ -536,8 +544,9 @@ export class FrigateDoorbellCard extends LitElement {
           this._twoWaySupported = supported;
         },
         this._config.go2rtc_url,
-        cameraName,
+        streamName,
         this._instanceId,
+        verifiedTwoWay,
       );
       this._liveVideoEl.onloadeddata = () => {
         this._webrtcConnected = true;

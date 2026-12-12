@@ -453,6 +453,11 @@ export const cardStyles = css`
     align-items: center;
     gap: 10px;
     z-index: 5;
+    transition: bottom 0.15s ease;
+  }
+
+  ha-card.playing-clip .floating-controls {
+    bottom: 72px;
   }
 
   .primary-pill-btn {

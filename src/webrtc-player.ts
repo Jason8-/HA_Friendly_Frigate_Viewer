@@ -39,6 +39,7 @@ export async function startWebRtcStream(
   onTwoWayAudioSupport?: (supported: boolean) => void,
   go2rtcUrl?: string,
   streamName?: string,
+  instanceId?: string | null,
 ): Promise<WebRtcSession> {
   const pc = new RTCPeerConnection({
     iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
@@ -70,40 +71,13 @@ export async function startWebRtcStream(
   const pendingCandidates: RTCIceCandidateInit[] = [];
   let ws: WebSocket | null = null;
   let unsubCandidates: (() => Promise<void>) | null = null;
+  let answered = false;
+  let closed = false;
+  let fallbackStarted = false;
 
-  const cleanGo2rtc = go2rtcUrl?.trim().replace(/\/+$/, '');
-  if (cleanGo2rtc && streamName) {
-    const wsBase = cleanGo2rtc.replace(/^http/i, 'ws');
-    const wsUrl = `${wsBase}/api/ws?src=${encodeURIComponent(streamName)}`;
-    ws = new WebSocket(wsUrl);
-
-    pc.onicecandidate = (event) => {
-      if (!event.candidate || ws?.readyState !== WebSocket.OPEN) return;
-      ws.send(
-        JSON.stringify({
-          type: 'webrtc/candidate',
-          value: event.candidate.toJSON().candidate,
-        }),
-      );
-    };
-
-    ws.onopen = async () => {
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      ws?.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
-    };
-
-    ws.onmessage = async (event) => {
-      const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
-      if (msg.type === 'webrtc/answer' && msg.value) {
-        supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.value);
-        onTwoWayAudioSupport?.(supportsTwoWayAudio);
-        await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
-      } else if (msg.type === 'webrtc/candidate' && msg.value) {
-        await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
-      }
-    };
-  } else {
+  const startHaNativeWebRtc = async () => {
+    if (fallbackStarted || closed) return;
+    fallbackStarted = true;
     pc.onicecandidate = (event) => {
       if (!event.candidate) return;
       if (sessionId) {
@@ -139,6 +113,7 @@ export async function startWebRtcStream(
             });
           }
         } else if (msg.type === 'answer' && msg.answer) {
+          answered = true;
           supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.answer);
           onTwoWayAudioSupport?.(supportsTwoWayAudio);
           await pc.setRemoteDescription({ type: 'answer', sdp: msg.answer });
@@ -152,6 +127,77 @@ export async function startWebRtcStream(
         offer: offer.sdp,
       },
     );
+  };
+
+  let wsUrl: string | null = null;
+  const cleanGo2rtc = go2rtcUrl?.trim().replace(/\/+$/, '');
+  if (cleanGo2rtc && /^https?:/i.test(cleanGo2rtc) && streamName) {
+    const resolved = new URL(`${cleanGo2rtc}/api/ws?src=${encodeURIComponent(streamName)}`);
+    resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsUrl = resolved.toString();
+  } else if (instanceId && streamName) {
+    try {
+      const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/webrtc/api/ws`;
+      const signed = await hass.callWS<{ path: string }>({
+        type: 'auth/sign_path',
+        path: basePath,
+      });
+      const sep = signed.path.includes('?') ? '&' : '?';
+      const resolved = new URL(
+        hass.hassUrl(`${signed.path}${sep}src=${encodeURIComponent(streamName)}`),
+        window.location.origin,
+      );
+      resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+      wsUrl = resolved.toString();
+    } catch {
+      wsUrl = null;
+    }
+  }
+
+  if (wsUrl) {
+    ws = new WebSocket(wsUrl);
+
+    pc.onicecandidate = (event) => {
+      if (!event.candidate || ws?.readyState !== WebSocket.OPEN) return;
+      ws.send(
+        JSON.stringify({
+          type: 'webrtc/candidate',
+          value: event.candidate.toJSON().candidate,
+        }),
+      );
+    };
+
+    ws.onopen = async () => {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      ws?.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
+    };
+
+    ws.onmessage = async (event) => {
+      const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
+      if (msg.type === 'webrtc/answer' && msg.value) {
+        answered = true;
+        supportsTwoWayAudio = enableTwoWayAudio && sdpAnswerAcceptsAudio(msg.value);
+        onTwoWayAudioSupport?.(supportsTwoWayAudio);
+        await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
+      } else if (msg.type === 'webrtc/candidate' && msg.value) {
+        await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
+      }
+    };
+
+    const fallback = () => {
+      if (!answered && !closed) {
+        if (ws) {
+          ws.close();
+          ws = null;
+        }
+        void startHaNativeWebRtc();
+      }
+    };
+    ws.onerror = fallback;
+    ws.onclose = fallback;
+  } else {
+    await startHaNativeWebRtc();
   }
 
   const setTalkEnabled = async (enabled: boolean): Promise<boolean> => {
@@ -190,6 +236,7 @@ export async function startWebRtcStream(
   };
 
   const close = async () => {
+    closed = true;
     if (localAudioTrack) {
       localAudioTrack.stop();
       localAudioTrack = null;

@@ -1754,6 +1754,7 @@ export class FrigateDoorbellCard extends LitElement {
         </div>
 
         <hffv-calendar-sheet
+          ?wide=${this._isWide}
           .open=${this._calendarOpen}
           .selectedDate=${this._activeCalendarDate()}
           .activeDays=${this._activeDays}

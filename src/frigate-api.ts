@@ -335,28 +335,6 @@ export function getRecordingClipUrl(
 }
 
 /**
- * Trigger Frigate GenAI description regeneration via Home Assistant's
- * `rest_command.frigate_regenerate_description` service (if configured in `configuration.yaml`).
- */
-export async function regenerateFrigateGenAiViaRestCommand(
-  hass: HomeAssistant,
-  eventId: string,
-): Promise<boolean> {
-  if (!hass.services?.rest_command?.frigate_regenerate_description) {
-    return false;
-  }
-  try {
-    await hass.callService('rest_command', 'frigate_regenerate_description', {
-      event_id: eventId,
-    });
-    return true;
-  } catch (err) {
-    console.warn('[ha-friendly-frigate-viewer] rest_command GenAI regenerate failed:', err);
-    return false;
-  }
-}
-
-/**
  * Generate or retrieve an AI description for a Frigate event using built-in
  * Frigate GenAI or native Home Assistant AI integrations (AI Task / Conversation).
  */

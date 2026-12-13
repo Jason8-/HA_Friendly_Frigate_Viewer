@@ -15,6 +15,7 @@ import {
   getRecordingClipUrl,
   inferFrigateCameraName,
   inspectGo2RtcTwoWayAudio,
+  regenerateFrigateGenAiDescription,
   resolveEventClipUrl,
   retainFrigateEvent,
   subscribeFrigateEvents,
@@ -1294,33 +1295,54 @@ export class FrigateDoorbellCard extends LitElement {
     this._aiStatus = { ...this._aiStatus, [event.id]: 'loading' };
 
     let desc: string | null = null;
+    let regenerateFailed = false;
     try {
-      // If using Frigate GenAI, refresh events first to pick up any server-side description
+      // If using Frigate GenAI, trigger regeneration when frigate_url is configured, then refresh
       if (this._config.ai_provider === 'frigate_genai' && force && this._instanceId) {
-        const cameraName =
-          this._config.frigate_camera_name ||
-          inferFrigateCameraName(this._config.camera_entity, this.hass);
-        const refreshed = await fetchFrigateEvents(this.hass, {
-          instanceId: this._instanceId,
-          camera: cameraName,
-          after: Math.floor(event.start_time) - 1,
-          before: Math.floor(event.start_time) + 2,
-          limit: 5,
-        });
-        const match = refreshed.find((r) => r.id === event.id);
-        if (match?.data?.description) {
-          event.data = match.data;
+        if (this._config.frigate_url?.trim()) {
+          const ok = await regenerateFrigateGenAiDescription(this._config.frigate_url, event.id);
+          if (!ok) {
+            regenerateFailed = true;
+          }
+        }
+        if (!regenerateFailed) {
+          const cameraName =
+            this._config.frigate_camera_name ||
+            inferFrigateCameraName(this._config.camera_entity, this.hass);
+          const previousDesc = event.data?.description ?? '';
+          const attempts = this._config.frigate_url?.trim() ? 4 : 1;
+          for (let i = 0; i < attempts; i++) {
+            if (i > 0) {
+              await new Promise((r) => window.setTimeout(r, 1500));
+            }
+            const refreshed = await fetchFrigateEvents(this.hass, {
+              instanceId: this._instanceId,
+              camera: cameraName,
+              after: Math.floor(event.start_time) - 1,
+              before: Math.floor(event.start_time) + 2,
+              limit: 5,
+            });
+            const match = refreshed.find((r) => r.id === event.id);
+            if (match?.data?.description) {
+              event.data = match.data;
+              if (!this._config.frigate_url?.trim() || match.data.description !== previousDesc) {
+                break;
+              }
+            }
+          }
         }
       }
 
-      desc = await describeEventWithAi(
-        this.hass,
-        event,
-        this._config.ai_provider,
-        this._config.ai_entity,
-        this._config.ai_prompt,
-        force,
-      );
+      if (!regenerateFailed) {
+        desc = await describeEventWithAi(
+          this.hass,
+          event,
+          this._config.ai_provider,
+          this._config.ai_entity,
+          this._config.ai_prompt,
+          force,
+        );
+      }
     } catch {
       desc = null;
     }

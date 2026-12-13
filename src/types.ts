@@ -58,6 +58,7 @@ export interface FrigateDoorbellCardConfig {
   fill_height?: boolean;
   live_player?: LivePlayerMode;
   go2rtc_url?: string;
+  frigate_url?: string;
   two_way_audio?: boolean;
   talk_mode?: TalkMode;
   default_muted?: boolean;

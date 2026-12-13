@@ -1,12 +1,19 @@
 import { LitElement, css, html } from 'lit';
 import { customElement, property } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import { getEventThumbnailUrl } from '../frigate-api';
 import type { FrigateEvent, FrigateRecordingSegment, HomeAssistant } from '../types';
+import {
+  buildTimelineItems,
+  formatDayHeader,
+  formatHourLabel,
+  formatShortTime,
+  toLocalIsoDate,
+  type RecordingSlot,
+  type TimelineItem,
+} from '../utils';
 
-export interface RecordingSlot {
-  startTime: number;
-  endTime: number;
-}
+export type { RecordingSlot };
 
 @customElement('hffv-timeline-view')
 export class FdcTimelineView extends LitElement {
@@ -16,6 +23,9 @@ export class FdcTimelineView extends LitElement {
   @property({ type: Array }) recordings: FrigateRecordingSegment[] = [];
   @property({ type: String }) selectedEventId = '';
   @property({ type: Number }) selectedRecordingStart = 0;
+
+  private _items: TimelineItem[] = [];
+  private _hasRendered = false;
 
   static styles = css`
     :host {
@@ -43,7 +53,7 @@ export class FdcTimelineView extends LitElement {
 
     .hour-label {
       font-size: 11px;
-      color: #9aa0a6;
+      color: var(--hffv-text-muted, #9aa0a6);
       text-align: right;
       padding-right: 8px;
       white-space: nowrap;
@@ -63,22 +73,22 @@ export class FdcTimelineView extends LitElement {
       top: 0;
       bottom: 0;
       width: 4px;
-      background: #2b2e35;
+      background: var(--divider-color, #2b2e35);
     }
 
     .rail-dot {
       width: 10px;
       height: 10px;
       border-radius: 50%;
-      background: #e8eaed;
+      background: var(--hffv-text, #e8eaed);
       z-index: 2;
-      border: 2px solid #121316;
+      border: 2px solid var(--hffv-bg, #121316);
     }
 
     .rail-tick {
       width: 6px;
       height: 2px;
-      background: #5f6368;
+      background: var(--hffv-text-muted, #5f6368);
       z-index: 2;
     }
 
@@ -88,7 +98,7 @@ export class FdcTimelineView extends LitElement {
       right: 0;
       top: 50%;
       height: 2px;
-      background: rgba(255, 255, 255, 0.75);
+      background: var(--hffv-accent, rgba(255, 255, 255, 0.75));
       z-index: 3;
       pointer-events: none;
     }
@@ -97,7 +107,8 @@ export class FdcTimelineView extends LitElement {
       display: flex;
       align-items: center;
       gap: 12px;
-      background: #1e2025;
+      background: var(--hffv-surface, #1e2025);
+      color: var(--hffv-text, #f1f3f4);
       border-radius: 16px;
       padding: 8px;
       margin: 4px 12px 4px 8px;
@@ -105,26 +116,26 @@ export class FdcTimelineView extends LitElement {
     }
 
     .timeline-row.selected .event-pill {
-      background: #d3d5da;
-      color: #121316;
+      background: var(--hffv-surface-active, #d3d5da);
+      color: var(--hffv-surface-active-text, #121316);
     }
 
     .slot-pill {
       font-size: 11px;
-      color: #7c818a;
+      color: var(--hffv-text-muted, #7c818a);
       padding: 4px 10px;
       margin: 2px 12px 2px 8px;
       border-radius: 8px;
     }
 
     .slot-pill:hover {
-      background: rgba(255, 255, 255, 0.06);
-      color: #e8eaed;
+      background: var(--divider-color, rgba(255, 255, 255, 0.06));
+      color: var(--hffv-text, #e8eaed);
     }
 
     .timeline-row.selected .slot-pill {
       background: rgba(138, 180, 248, 0.18);
-      color: #8ab4f8;
+      color: var(--hffv-accent, #8ab4f8);
       font-weight: 600;
     }
 
@@ -150,7 +161,7 @@ export class FdcTimelineView extends LitElement {
 
     .time {
       font-size: 12px;
-      color: #9aa0a6;
+      color: var(--hffv-text-muted, #9aa0a6);
       margin-top: 2px;
     }
 
@@ -159,23 +170,17 @@ export class FdcTimelineView extends LitElement {
     }
   `;
 
-  private _toLocalIsoDate(epochSec: number): string {
-    const d = new Date(epochSec * 1000);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
+  protected shouldUpdate(changedProps: Map<string, unknown>): boolean {
+    if (changedProps.size === 1 && changedProps.has('hass') && this._hasRendered) {
+      return false;
+    }
+    return true;
   }
 
-  private _formatDayHeader(epochSec: number): string {
-    const d = new Date(epochSec * 1000);
-    const today = new Date();
-    const yesterday = new Date();
-    yesterday.setDate(today.getDate() - 1);
-
-    if (d.toDateString() === today.toDateString()) return 'Today';
-    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  protected willUpdate(changedProps: Map<string, unknown>): void {
+    if (changedProps.has('events') || changedProps.has('recordings')) {
+      this._items = buildTimelineItems(this.events, this.recordings);
+    }
   }
 
   private _selectEvent(event: FrigateEvent) {
@@ -198,100 +203,75 @@ export class FdcTimelineView extends LitElement {
     );
   }
 
-  /**
-   * Build 15-minute recording slots only when 24/7 recordings exist.
-   * When no continuous recordings exist, returns empty so the timeline jumps cleanly between events.
-   */
-  private _buildTimelineItems(): Array<
-    | { kind: 'event'; time: number; event: FrigateEvent }
-    | { kind: 'slot'; time: number; slot: RecordingSlot }
-  > {
-    const items: Array<
-      | { kind: 'event'; time: number; event: FrigateEvent }
-      | { kind: 'slot'; time: number; slot: RecordingSlot }
-    > = this.events.map((ev) => ({ kind: 'event', time: ev.start_time, event: ev }));
-
-    if (this.recordings.length > 0 && this.events.length > 0) {
-      const minT = Math.min(...this.recordings.map((r) => r.start_time));
-      const maxT = Math.max(...this.recordings.map((r) => r.end_time));
-      const step = 15 * 60; // 15-minute scrubbing intervals
-      const eventBuckets = new Set(this.events.map((e) => Math.floor(e.start_time / step)));
-
-      for (let t = Math.floor(maxT / step) * step; t >= minT; t -= step) {
-        const bucket = Math.floor(t / step);
-        if (eventBuckets.has(bucket)) continue;
-        const hasRec = this.recordings.some((r) => r.start_time <= t + step && r.end_time >= t);
-        if (hasRec) {
-          items.push({
-            kind: 'slot',
-            time: t,
-            slot: { startTime: t, endTime: Math.min(t + step, maxT) },
-          });
-        }
-      }
-      items.sort((a, b) => b.time - a.time);
-    }
-
-    return items;
-  }
-
   render() {
-    const items = this._buildTimelineItems();
+    this._hasRendered = true;
+    const now = new Date();
     let lastHour = '';
 
     return html`
       <div class="timeline-container">
-        ${items.map((item) => {
-          const dt = new Date(item.time * 1000);
-          const dayLabel = this._formatDayHeader(item.time);
-          const dateIso = this._toLocalIsoDate(item.time);
-          const hourStr = dt.toLocaleTimeString([], { hour: 'numeric' });
-          const showHour = hourStr !== lastHour;
-          lastHour = hourStr;
+        ${repeat(
+          this._items,
+          (item) => (item.kind === 'event' ? item.event.id : `slot-${item.slot.startTime}`),
+          (item) => {
+            const dayLabel = formatDayHeader(item.time, now);
+            const dateIso = toLocalIsoDate(item.time);
+            const hourStr = formatHourLabel(item.time);
+            const showHour = hourStr !== lastHour;
+            lastHour = hourStr;
 
-          if (item.kind === 'slot') {
-            const isSelected = this.selectedRecordingStart === item.slot.startTime;
-            const slotLabel = dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            if (item.kind === 'slot') {
+              const isSelected = this.selectedRecordingStart === item.slot.startTime;
+              const slotLabel = formatShortTime(item.time);
+              return html`
+                <div
+                  class="timeline-row slot-row ${isSelected ? 'selected' : ''}"
+                  data-day=${dayLabel}
+                  data-date-iso=${dateIso}
+                  @click=${() => this._selectRecordingSlot(item.slot)}
+                >
+                  <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>
+                  <div class="rail"><div class="rail-tick"></div></div>
+                  ${isSelected ? html`<div class="playhead-line"></div>` : null}
+                  <div class="slot-pill">Continuous recording · ${slotLabel}</div>
+                </div>
+              `;
+            }
+
+            const ev = item.event;
+            const timeStr = formatShortTime(item.time);
+            const isSelected = ev.id === this.selectedEventId;
+            const thumb = this.instanceId
+              ? getEventThumbnailUrl(this.hass, this.instanceId, ev.id)
+              : '';
+
             return html`
               <div
-                class="timeline-row slot-row ${isSelected ? 'selected' : ''}"
+                class="timeline-row ${isSelected ? 'selected' : ''}"
                 data-day=${dayLabel}
                 data-date-iso=${dateIso}
-                @click=${() => this._selectRecordingSlot(item.slot)}
+                @click=${() => this._selectEvent(ev)}
               >
                 <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>
-                <div class="rail"><div class="rail-tick"></div></div>
+                <div class="rail"><div class="rail-dot"></div></div>
                 ${isSelected ? html`<div class="playhead-line"></div>` : null}
-                <div class="slot-pill">Continuous recording · ${slotLabel}</div>
-              </div>
-            `;
-          }
-
-          const ev = item.event;
-          const timeStr = dt.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-          const isSelected = ev.id === this.selectedEventId;
-          const thumb = this.instanceId ? getEventThumbnailUrl(this.hass, this.instanceId, ev.id) : '';
-
-          return html`
-            <div
-              class="timeline-row ${isSelected ? 'selected' : ''}"
-              data-day=${dayLabel}
-              data-date-iso=${dateIso}
-              @click=${() => this._selectEvent(ev)}
-            >
-              <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>
-              <div class="rail"><div class="rail-dot"></div></div>
-              ${isSelected ? html`<div class="playhead-line"></div>` : null}
-              <div class="event-pill">
-                <img class="thumb" src=${thumb} alt=${ev.label} loading="lazy" />
-                <div class="meta">
-                  <div class="title">${ev._aiDescription ?? ev.data?.description ?? ev.label}</div>
-                  <div class="time">${timeStr}</div>
+                <div class="event-pill">
+                  <img
+                    class="thumb"
+                    src=${thumb}
+                    alt=${ev.label}
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <div class="meta">
+                    <div class="title">${ev.data?.description ?? ev._aiDescription ?? ev.label}</div>
+                    <div class="time">${timeStr}</div>
+                  </div>
                 </div>
               </div>
-            </div>
-          `;
-        })}
+            `;
+          },
+        )}
       </div>
     `;
   }

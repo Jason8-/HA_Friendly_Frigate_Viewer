@@ -1,9 +1,9 @@
-import Hls from 'hls.js';
+import Hls from 'hls.js/light';
 import { LitElement, html } from 'lit';
 import { customElement, property, query, state } from 'lit/decorators.js';
+import { repeat } from 'lit/directives/repeat.js';
 import './components/calendar-sheet';
 import './components/timeline-view';
-import type { RecordingSlot } from './components/timeline-view';
 import './editor';
 import {
   describeEventWithAi,
@@ -17,6 +17,7 @@ import {
   inspectGo2RtcTwoWayAudio,
   resolveEventClipUrl,
   retainFrigateEvent,
+  signPath,
   subscribeFrigateEvents,
 } from './frigate-api';
 import { cardStyles } from './styles';
@@ -24,10 +25,31 @@ import type {
   FrigateDoorbellCardConfig,
   FrigateEvent,
   FrigateRecordingSegment,
+  HassEntity,
   HomeAssistant,
   TimelineViewMode,
 } from './types';
+import {
+  clampPan,
+  computeZoomAt,
+  formatClipClock,
+  formatDayHeader,
+  formatShortTime,
+  mergeLatestEvents,
+  parseEventSubscriptionPayload,
+  toLocalIsoDate,
+  type RecordingSlot,
+} from './utils';
 import { startWebRtcStream, type WebRtcSession } from './webrtc-player';
+
+const DEFAULT_LABELS = ['person', 'vehicle', 'car', 'package', 'dog', 'cat'];
+
+const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
+console.info(
+  `%c HA-FRIENDLY-FRIGATE-VIEWER %c v${CARD_VERSION} `,
+  'color: #fff; background: #1e2025; font-weight: 700; padding: 2px 6px; border-radius: 4px 0 0 4px;',
+  'color: #121316; background: #8ab4f8; font-weight: 700; padding: 2px 6px; border-radius: 0 4px 4px 0;',
+);
 
 @customElement('ha-friendly-frigate-viewer_doorbell-card')
 export class FrigateDoorbellCard extends LitElement {
@@ -58,14 +80,13 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _aiStatus: Record<string, 'loading' | 'success' | 'error'> = {};
   @state() private _downloadStatus: 'idle' | 'loading' | 'success' | 'error' = 'idle';
   @state() private _webrtcConnected = false;
+  @state() private _useMjpegFallback = false;
   @state() private _twoWaySupported = false;
   @state() private _loadingMore = false;
   @state() private _hasMoreEvents = true;
   @state() private _initialLoading = true;
   @state() private _isWide = false;
-  @state() private _zoomScale = 1;
-  @state() private _panX = 0;
-  @state() private _panY = 0;
+  @state() private _isZoomed = false;
   @state() private _clipPaused = false;
   @state() private _clipCurrentTime = 0;
   @state() private _clipDuration = 0;
@@ -77,6 +98,7 @@ export class FrigateDoorbellCard extends LitElement {
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
   @query('.search-input') private _searchInputEl?: HTMLInputElement;
   @query('.video-stage') private _videoStageEl?: HTMLElement;
+  @query('.video-zoom-layer') private _zoomLayerEl?: HTMLElement;
 
   private _webrtc: WebRtcSession | null = null;
   private _hls: Hls | null = null;
@@ -86,10 +108,23 @@ export class FrigateDoorbellCard extends LitElement {
   private _aiCache = new Map<string, string>();
   private _aiQueueRunning = false;
   private _lastDoorbellState = '';
+  private _lastCameraState: HassEntity | undefined;
+  private _filteredEvents: FrigateEvent[] = [];
+  private _availableLabels: string[] = [...DEFAULT_LABELS];
+
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
   private _clipIdleTimer: number | null = null;
+  private _subRefreshTimer: number | null = null;
+  private _webrtcFallbackTimer: number | null = null;
+  private _managedTimers = new Set<number>();
+  private _scrollRaf: number | null = null;
+  private _zoomRaf: number | null = null;
+
   private _resizeObserver: ResizeObserver | null = null;
+  private _zoomScale = 1;
+  private _panX = 0;
+  private _panY = 0;
   private _activePointers = new Map<number, { x: number; y: number }>();
   private _pinchStartDist = 0;
   private _pinchStartScale = 1;
@@ -101,6 +136,7 @@ export class FrigateDoorbellCard extends LitElement {
   private _panOriginY = 0;
   private _lastTapTime = 0;
   private _backgrounded = false;
+
   private _onBackgrounded = () => {
     if (this._backgrounded) return;
     this._backgrounded = true;
@@ -111,18 +147,20 @@ export class FrigateDoorbellCard extends LitElement {
     }
     void this._teardownLiveStream();
   };
+
   private _onForegrounded = () => {
     if (!this._backgrounded) return;
     if (document.visibilityState !== 'visible' || !this.isConnected) return;
     if (this.clientWidth === 0 && this.clientHeight === 0) return;
     this._backgrounded = false;
     if (this._initialized && this._instanceId) {
-      void this._loadEvents();
+      void this._mergeLatestEvents();
       if (this._selectedEvent === null && this._selectedRecording === null) {
         void this._ensureLiveStream();
       }
     }
   };
+
   private _onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
       this._onBackgrounded();
@@ -130,15 +168,25 @@ export class FrigateDoorbellCard extends LitElement {
       this._onForegrounded();
     }
   };
+
   private _onFullscreenChange = () => {
-    const fsEl = document.fullscreenElement ?? (this.shadowRoot as DocumentOrShadowRoot | null)?.fullscreenElement;
+    const fsEl =
+      document.fullscreenElement ??
+      (this.shadowRoot as DocumentOrShadowRoot | null)?.fullscreenElement;
     this._isFullscreen = Boolean(fsEl && (fsEl === this._videoStageEl || fsEl === this));
     if (!this._isFullscreen) {
       this._pseudoFullscreen = false;
     }
-    const clamped = this._clampPan(this._panX, this._panY, this._zoomScale);
+    const clamped = clampPan(
+      this._panX,
+      this._panY,
+      this._zoomScale,
+      this._videoStageEl?.clientWidth ?? 0,
+      this._videoStageEl?.clientHeight ?? 0,
+    );
     this._panX = clamped.x;
     this._panY = clamped.y;
+    this._applyZoomTransform();
   };
 
   public static getConfigElement(): HTMLElement {
@@ -169,7 +217,9 @@ export class FrigateDoorbellCard extends LitElement {
     if (!config.camera_entity) {
       throw new Error('Please configure a camera_entity in the card setup.');
     }
-    this._config = {
+
+    const prevConfig = this._config;
+    const nextConfig: FrigateDoorbellCardConfig = {
       fill_height: true,
       live_player: 'webrtc',
       two_way_audio: true,
@@ -182,6 +232,45 @@ export class FrigateDoorbellCard extends LitElement {
       clip_idle_return_seconds: 30,
       ...config,
     };
+
+    const cameraChanged =
+      this._initialized &&
+      prevConfig !== undefined &&
+      (prevConfig.camera_entity !== nextConfig.camera_entity ||
+        prevConfig.frigate_camera_name !== nextConfig.frigate_camera_name ||
+        prevConfig.frigate_instance_id !== nextConfig.frigate_instance_id);
+
+    if (cameraChanged) {
+      this._clearAllTimers();
+      this._cancelScrollRaf();
+      this._cancelZoomRaf();
+      this._resetZoom();
+      this._selectedEvent = null;
+      this._selectedRecording = null;
+      this._selectedDate = '';
+      this._selectedLabel = null;
+      this._scrollDateLabel = null;
+      this._scrollDateIso = null;
+      this._events = [];
+      this._recordings = [];
+      this._activeDays = [];
+      this._aiCache.clear();
+      this._aiStatus = {};
+      this._twoWaySupported = false;
+      this._instanceId = null;
+      this._initialLoading = true;
+      this._initialized = false;
+      this._lastCameraState = undefined;
+      this._lastDoorbellState = '';
+      void this._teardownLiveStream();
+      this._teardownClipPlayer();
+      if (this._unsubEvents) {
+        void this._unsubEvents();
+        this._unsubEvents = null;
+      }
+    }
+
+    this._config = nextConfig;
     this._muted = this._config.default_muted ?? true;
     this._viewMode = this._config.default_view ?? 'list';
     if (this._config.aspect_ratio) {
@@ -232,6 +321,45 @@ export class FrigateDoorbellCard extends LitElement {
     return 8;
   }
 
+  private _checkDoorbellTransition(): void {
+    if (!this._config?.doorbell_entity || !this.hass) return;
+    const entityState = this.hass.states[this._config.doorbell_entity]?.state ?? '';
+    if (this._lastDoorbellState && this._lastDoorbellState !== 'on' && entityState === 'on') {
+      this._switchToLive();
+    }
+    this._lastDoorbellState = entityState;
+  }
+
+  protected shouldUpdate(changedProps: Map<string, unknown>): boolean {
+    if (changedProps.size === 1 && changedProps.has('hass')) {
+      if (!this._initialized) {
+        return true;
+      }
+      this._checkDoorbellTransition();
+      const currentCameraState = this.hass?.states[this._config?.camera_entity];
+      if (currentCameraState === this._lastCameraState) {
+        return false;
+      }
+      this._lastCameraState = currentCameraState;
+    }
+    return true;
+  }
+
+  protected willUpdate(changedProps: Map<string, unknown>): void {
+    if (changedProps.has('hass') && this.hass && this._config) {
+      this._lastCameraState = this.hass.states[this._config.camera_entity];
+      this._checkDoorbellTransition();
+    }
+
+    if (changedProps.has('_events') || changedProps.has('_searchQuery')) {
+      this._recomputeFilteredEvents();
+    }
+
+    if (changedProps.has('_events') || changedProps.has('_config')) {
+      this._recomputeAvailableLabels();
+    }
+  }
+
   protected updated(changedProps: Map<string, unknown>): void {
     super.updated(changedProps);
     if (this.hass && this._config && !this._initialized) {
@@ -244,15 +372,6 @@ export class FrigateDoorbellCard extends LitElement {
       this._selectedRecording === null
     ) {
       void this._ensureLiveStream();
-    }
-
-    // If doorbell_entity transitions to 'on' while card is open, jump to Live view
-    if (changedProps.has('hass') && this._config?.doorbell_entity && this.hass) {
-      const entityState = this.hass.states[this._config.doorbell_entity]?.state ?? '';
-      if (this._lastDoorbellState && this._lastDoorbellState !== 'on' && entityState === 'on') {
-        this._switchToLive();
-      }
-      this._lastDoorbellState = entityState;
     }
 
     if (
@@ -294,7 +413,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._backgrounded = false;
       this._switchToLive();
       void this._ensureLiveStream();
-      void this._loadEvents();
+      void this._mergeLatestEvents();
     }
   }
 
@@ -307,12 +426,9 @@ export class FrigateDoorbellCard extends LitElement {
       this._resizeObserver.disconnect();
       this._resizeObserver = null;
     }
-    this._clearError();
-    this._clearClipIdleTimer();
-    if (this._retryTimer !== null) {
-      window.clearTimeout(this._retryTimer);
-      this._retryTimer = null;
-    }
+    this._clearAllTimers();
+    this._cancelScrollRaf();
+    this._cancelZoomRaf();
     this._resetZoom();
     this._selectedEvent = null;
     this._selectedRecording = null;
@@ -322,6 +438,91 @@ export class FrigateDoorbellCard extends LitElement {
       void this._unsubEvents();
       this._unsubEvents = null;
     }
+  }
+
+  private _setManagedTimeout(fn: () => void, delayMs: number): number {
+    const id = window.setTimeout(() => {
+      this._managedTimers.delete(id);
+      fn();
+    }, delayMs);
+    this._managedTimers.add(id);
+    return id;
+  }
+
+  private _clearAllTimers(): void {
+    this._clearError();
+    this._clearClipIdleTimer();
+    this._clearWebrtcFallbackTimer();
+    if (this._retryTimer !== null) {
+      window.clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+    if (this._subRefreshTimer !== null) {
+      window.clearTimeout(this._subRefreshTimer);
+      this._subRefreshTimer = null;
+    }
+    for (const id of this._managedTimers) {
+      window.clearTimeout(id);
+    }
+    this._managedTimers.clear();
+  }
+
+  private _cancelScrollRaf(): void {
+    if (this._scrollRaf !== null) {
+      window.cancelAnimationFrame(this._scrollRaf);
+      this._scrollRaf = null;
+    }
+  }
+
+  private _cancelZoomRaf(): void {
+    if (this._zoomRaf !== null) {
+      window.cancelAnimationFrame(this._zoomRaf);
+      this._zoomRaf = null;
+    }
+  }
+
+  private _getCameraName(): string {
+    return (
+      this._config.frigate_camera_name ||
+      inferFrigateCameraName(this._config.camera_entity, this.hass)
+    );
+  }
+
+  private _recomputeFilteredEvents(): void {
+    const q = this._searchQuery.trim().toLowerCase();
+    if (!q) {
+      this._filteredEvents = this._events;
+      return;
+    }
+    this._filteredEvents = this._events.filter((ev) => {
+      const haystack = [
+        ev.label,
+        ev.sub_label ?? '',
+        ev.data?.description ?? '',
+        ev._aiDescription ?? '',
+        ev.zones.join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }
+
+  private _recomputeAvailableLabels(): void {
+    const configured = this._config?.labels_filter;
+    if (configured && configured.length > 0) {
+      this._availableLabels = Array.from(new Set(configured));
+      return;
+    }
+    const seen = new Set<string>(DEFAULT_LABELS);
+    const dynamic: string[] = [];
+    for (const ev of this._events) {
+      if (ev.label && !seen.has(ev.label)) {
+        seen.add(ev.label);
+        dynamic.push(ev.label);
+      }
+    }
+    this._availableLabels = [...DEFAULT_LABELS, ...dynamic];
   }
 
   private async _bootstrap(): Promise<void> {
@@ -364,12 +565,44 @@ export class FrigateDoorbellCard extends LitElement {
     await Promise.all([this._loadEvents(), this._loadSummary(), this._ensureLiveStream()]);
 
     try {
-      this._unsubEvents = await subscribeFrigateEvents(this.hass, instanceId, () => {
-        void this._loadEvents();
+      this._unsubEvents = await subscribeFrigateEvents(this.hass, instanceId, (msg) => {
+        this._handleSubscriptionMessage(msg);
       });
     } catch {
       // Real-time subscription is optional
     }
+  }
+
+  private _handleSubscriptionMessage(msg: unknown): void {
+    const parsed = parseEventSubscriptionPayload(msg);
+    if (parsed) {
+      const cameraName = this._getCameraName();
+      if (parsed.camera && parsed.camera !== cameraName) {
+        return;
+      }
+      if (parsed.type === 'update' && parsed.id) {
+        const existing = this._events.find((ev) => ev.id === parsed.id);
+        if (
+          existing &&
+          (parsed.hasClip === undefined || parsed.hasClip === existing.has_clip) &&
+          (parsed.subLabel === undefined || parsed.subLabel === (existing.sub_label ?? null)) &&
+          (parsed.description === undefined || parsed.description === existing.data?.description) &&
+          parsed.endTime === null
+        ) {
+          return;
+        }
+      }
+    }
+
+    if (this._subRefreshTimer !== null) {
+      window.clearTimeout(this._subRefreshTimer);
+    }
+    this._subRefreshTimer = window.setTimeout(() => {
+      this._subRefreshTimer = null;
+      if (this.isConnected && document.visibilityState === 'visible') {
+        void this._mergeLatestEvents();
+      }
+    }, 1500);
   }
 
   private async _loadSummary(): Promise<void> {
@@ -380,9 +613,15 @@ export class FrigateDoorbellCard extends LitElement {
         this._instanceId,
         this.hass.config?.time_zone,
       );
+      const cameraName = this._getCameraName();
+      const hasCameraField = summary.some((d) => typeof d.camera === 'string');
+      const filteredSummary = hasCameraField
+        ? summary.filter((d) => d.camera === cameraName)
+        : summary;
+
       this._activeDays = Array.from(
         new Set(
-          summary
+          filteredSummary
             .filter((d) => (d.count ?? d.events ?? 0) > 0)
             .map((d) => d.day),
         ),
@@ -431,11 +670,9 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
-  private async _loadEvents(): Promise<void> {
+  private async _loadEvents(preservePagination = false): Promise<void> {
     if (!this._instanceId) return;
-    const cameraName =
-      this._config.frigate_camera_name ||
-      inferFrigateCameraName(this._config.camera_entity, this.hass);
+    const cameraName = this._getCameraName();
 
     let after: number | undefined;
     let before: number | undefined;
@@ -452,6 +689,7 @@ export class FrigateDoorbellCard extends LitElement {
     const labels = this._selectedLabel
       ? [this._selectedLabel]
       : this._config.labels_filter;
+    const limit = this._config.max_events ?? 50;
 
     try {
       const [events, recordings] = await Promise.all([
@@ -461,20 +699,23 @@ export class FrigateDoorbellCard extends LitElement {
           after: this._selectedDate ? after : undefined,
           before: this._selectedDate ? before : undefined,
           labels,
-          limit: this._config.max_events ?? 50,
+          limit,
         }),
         fetchFrigateRecordings(this.hass, this._instanceId, cameraName, after, before),
       ]);
 
-      // Apply cached AI descriptions
       for (const ev of events) {
         const cached = this._aiCache.get(ev.id);
         if (cached) ev._aiDescription = cached;
       }
 
-      this._events = events;
+      if (preservePagination && !this._selectedDate && this._events.length > limit) {
+        this._events = mergeLatestEvents(this._events, events);
+      } else {
+        this._events = events;
+        this._hasMoreEvents = events.length >= limit;
+      }
       this._recordings = recordings;
-      this._hasMoreEvents = events.length >= (this._config.max_events ?? 50);
       this._initialLoading = false;
       this._clearError();
       this._persistEventsCache();
@@ -489,11 +730,15 @@ export class FrigateDoorbellCard extends LitElement {
         this._retryTimer = window.setTimeout(() => {
           this._retryTimer = null;
           if (this.isConnected && document.visibilityState === 'visible') {
-            void this._loadEvents();
+            void this._loadEvents(preservePagination);
           }
         }, 2000);
       }
     }
+  }
+
+  private _mergeLatestEvents(): Promise<void> {
+    return this._loadEvents(true);
   }
 
   private async _loadMoreEvents(): Promise<void> {
@@ -502,9 +747,7 @@ export class FrigateDoorbellCard extends LitElement {
     }
 
     this._loadingMore = true;
-    const cameraName =
-      this._config.frigate_camera_name ||
-      inferFrigateCameraName(this._config.camera_entity, this.hass);
+    const cameraName = this._getCameraName();
     const oldest = this._events[this._events.length - 1].start_time;
     const limit = this._config.max_events ?? 50;
     const labels = this._selectedLabel
@@ -541,7 +784,12 @@ export class FrigateDoorbellCard extends LitElement {
 
   private _onFeedScroll(e: Event): void {
     const el = e.currentTarget as HTMLElement;
-    this._updateScrollDateLabel(el);
+    if (this._scrollRaf === null) {
+      this._scrollRaf = window.requestAnimationFrame(() => {
+        this._scrollRaf = null;
+        this._updateScrollDateLabel(el);
+      });
+    }
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
       void this._loadMoreEvents();
     }
@@ -596,9 +844,7 @@ export class FrigateDoorbellCard extends LitElement {
 
     let targetEl = findTargetEl();
     if (!targetEl && this._instanceId) {
-      const cameraName =
-        this._config.frigate_camera_name ||
-        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const cameraName = this._getCameraName();
       const endOfDay = Math.floor(new Date(`${dateIso}T23:59:59`).getTime() / 1000);
       const labels = this._selectedLabel
         ? [this._selectedLabel]
@@ -641,7 +887,7 @@ export class FrigateDoorbellCard extends LitElement {
     } else if (feedEl) {
       feedEl.scrollTop = 0;
       this._scrollDateIso = dateIso;
-      this._scrollDateLabel = this._formatDayHeader(
+      this._scrollDateLabel = formatDayHeader(
         Math.floor(new Date(`${dateIso}T12:00:00`).getTime() / 1000),
       );
     }
@@ -687,6 +933,23 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  private _clearWebrtcFallbackTimer(): void {
+    if (this._webrtcFallbackTimer !== null) {
+      window.clearTimeout(this._webrtcFallbackTimer);
+      this._webrtcFallbackTimer = null;
+    }
+  }
+
+  private _scheduleWebrtcFallback(): void {
+    this._clearWebrtcFallbackTimer();
+    this._webrtcFallbackTimer = window.setTimeout(() => {
+      this._webrtcFallbackTimer = null;
+      if (!this._webrtcConnected && this.isConnected) {
+        this._useMjpegFallback = true;
+      }
+    }, 4000);
+  }
+
   private async _ensureLiveStream(): Promise<void> {
     if (
       this._backgrounded ||
@@ -700,10 +963,11 @@ export class FrigateDoorbellCard extends LitElement {
     }
     await this._teardownLiveStream();
     this._webrtcConnected = false;
+    this._useMjpegFallback = false;
+    this._scheduleWebrtcFallback();
+
     try {
-      const cameraName =
-        this._config.frigate_camera_name ||
-        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const cameraName = this._getCameraName();
       let streamName = cameraName;
       let verifiedTwoWay: boolean | undefined;
 
@@ -782,15 +1046,21 @@ export class FrigateDoorbellCard extends LitElement {
       );
       this._liveVideoEl.onloadeddata = () => {
         this._webrtcConnected = true;
+        this._clearWebrtcFallbackTimer();
+        this._useMjpegFallback = false;
       };
     } catch (err) {
       this._webrtcConnected = false;
       this._twoWaySupported = false;
+      this._clearWebrtcFallbackTimer();
+      this._useMjpegFallback = true;
       console.warn('[ha-friendly-frigate-viewer] WebRTC stream unavailable, using fallback:', err);
     }
   }
 
   private async _teardownLiveStream(): Promise<void> {
+    this._clearWebrtcFallbackTimer();
+    this._useMjpegFallback = false;
     if (this._webrtc) {
       await this._webrtc.close();
       this._webrtc = null;
@@ -839,22 +1109,25 @@ export class FrigateDoorbellCard extends LitElement {
     this._clipSeeking = false;
   }
 
+  private async _resolvePlayableUrl(url: string): Promise<string> {
+    const parsed = new URL(url, window.location.origin);
+    if (!parsed.searchParams.has('authSig') && parsed.pathname.startsWith('/api/')) {
+      const signed = await signPath(this.hass, `${parsed.pathname}${parsed.search}`);
+      if (signed) return signed;
+    }
+    return url;
+  }
+
   private async _playAuthenticatedMp4(video: HTMLVideoElement, url: string): Promise<void> {
     try {
-      // Sign the HA API path so <video src> can stream progressively via HTTP range requests
       const parsed = new URL(url, window.location.origin);
       if (!parsed.searchParams.has('authSig') && parsed.pathname.startsWith('/api/')) {
-        try {
-          const signed = await this.hass.callWS<{ path: string }>({
-            type: 'auth/sign_path',
-            path: `${parsed.pathname}${parsed.search}`,
-          });
-          video.src = this.hass.hassUrl(signed.path);
+        const signed = await signPath(this.hass, `${parsed.pathname}${parsed.search}`);
+        if (signed) {
+          video.src = signed;
           video.load();
           await video.play().catch(() => {});
           return;
-        } catch {
-          // Fall back to authenticated blob fetch if sign_path is unavailable
         }
       }
 
@@ -918,6 +1191,10 @@ export class FrigateDoorbellCard extends LitElement {
           }
         }
       });
+    } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = await this._resolvePlayableUrl(url);
+      video.load();
+      void video.play().catch(() => {});
     } else if (url.includes('/clip.mp4')) {
       await this._playAuthenticatedMp4(video, url);
     } else {
@@ -938,9 +1215,7 @@ export class FrigateDoorbellCard extends LitElement {
     this._clipTimeLabel = new Date(event.start_time * 1000).toLocaleTimeString();
 
     if (this._instanceId) {
-      const cameraName =
-        this._config.frigate_camera_name ||
-        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const cameraName = this._getCameraName();
       const resolved = await resolveEventClipUrl(
         this.hass,
         this._instanceId,
@@ -953,8 +1228,8 @@ export class FrigateDoorbellCard extends LitElement {
     }
 
     if (
-      this._config.ai_provider &&
-      this._config.ai_provider !== 'none' &&
+      (this._config.ai_provider === 'ha_ai_task' ||
+        this._config.ai_provider === 'ha_conversation') &&
       !event.data?.description &&
       !event._aiDescription
     ) {
@@ -971,9 +1246,7 @@ export class FrigateDoorbellCard extends LitElement {
     this._clipTimeLabel = new Date(slot.startTime * 1000).toLocaleTimeString();
 
     if (this._instanceId) {
-      const cameraName =
-        this._config.frigate_camera_name ||
-        inferFrigateCameraName(this._config.camera_entity, this.hass);
+      const cameraName = this._getCameraName();
       const url = getRecordingClipUrl(
         this.hass,
         this._instanceId,
@@ -992,22 +1265,41 @@ export class FrigateDoorbellCard extends LitElement {
     this._selectedRecording = null;
   }
 
+  private _applyZoomTransform(): void {
+    const el = this._zoomLayerEl;
+    if (!el) return;
+    if (this._zoomScale > 1.01 || this._panX !== 0 || this._panY !== 0) {
+      el.style.transform = `translate(${this._panX}px, ${this._panY}px) scale(${this._zoomScale})`;
+      el.style.willChange = 'transform';
+    } else {
+      el.style.transform = '';
+      el.style.willChange = '';
+    }
+  }
+
+  private _scheduleZoomTransform(): void {
+    if (this._zoomRaf !== null) return;
+    this._zoomRaf = window.requestAnimationFrame(() => {
+      this._zoomRaf = null;
+      this._applyZoomTransform();
+    });
+  }
+
+  private _syncZoomState(): void {
+    const zoomed = this._zoomScale > 1.05;
+    if (zoomed !== this._isZoomed) {
+      this._isZoomed = zoomed;
+    }
+  }
+
   private _resetZoom(): void {
+    this._cancelZoomRaf();
     this._zoomScale = 1;
     this._panX = 0;
     this._panY = 0;
     this._activePointers.clear();
-  }
-
-  private _clampPan(x: number, y: number, scale: number): { x: number; y: number } {
-    const stage = this._videoStageEl;
-    if (!stage || scale <= 1) return { x: 0, y: 0 };
-    const maxX = ((scale - 1) * stage.clientWidth) / 2;
-    const maxY = ((scale - 1) * stage.clientHeight) / 2;
-    return {
-      x: Math.max(-maxX, Math.min(maxX, x)),
-      y: Math.max(-maxY, Math.min(maxY, y)),
-    };
+    this._syncZoomState();
+    this._applyZoomTransform();
   }
 
   private _zoomToAt(
@@ -1017,30 +1309,35 @@ export class FrigateDoorbellCard extends LitElement {
     prevClientX = clientX,
     prevClientY = clientY,
   ): void {
-    const clampedScale = Math.max(1, Math.min(5, nextScale));
-    if (clampedScale <= 1.02) {
-      this._resetZoom();
-      return;
-    }
-
     const stage = this._videoStageEl;
     if (!stage) {
-      this._zoomScale = clampedScale;
+      const clampedScale = Math.max(1, Math.min(5, nextScale));
+      this._zoomScale = clampedScale <= 1.02 ? 1 : clampedScale;
+      this._syncZoomState();
+      this._scheduleZoomTransform();
       return;
     }
 
     const rect = stage.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const ratio = clampedScale / this._zoomScale;
-
-    const rawX = clientX - cx - ratio * (prevClientX - cx - this._panX);
-    const rawY = clientY - cy - ratio * (prevClientY - cy - this._panY);
-    const clamped = this._clampPan(rawX, rawY, clampedScale);
-
-    this._zoomScale = clampedScale;
-    this._panX = clamped.x;
-    this._panY = clamped.y;
+    const res = computeZoomAt(
+      this._zoomScale,
+      this._panX,
+      this._panY,
+      nextScale,
+      clientX,
+      clientY,
+      rect,
+      prevClientX,
+      prevClientY,
+    );
+    this._zoomScale = res.scale;
+    this._panX = res.panX;
+    this._panY = res.panY;
+    if (res.scale === 1) {
+      this._activePointers.clear();
+    }
+    this._syncZoomState();
+    this._scheduleZoomTransform();
   }
 
   private _onVideoPointerDown(e: PointerEvent): void {
@@ -1087,9 +1384,16 @@ export class FrigateDoorbellCard extends LitElement {
     } else if (this._activePointers.size === 1 && this._zoomScale > 1.01) {
       const dx = e.clientX - this._panStartX;
       const dy = e.clientY - this._panStartY;
-      const clamped = this._clampPan(this._panOriginX + dx, this._panOriginY + dy, this._zoomScale);
+      const clamped = clampPan(
+        this._panOriginX + dx,
+        this._panOriginY + dy,
+        this._zoomScale,
+        this._videoStageEl?.clientWidth ?? 0,
+        this._videoStageEl?.clientHeight ?? 0,
+      );
       this._panX = clamped.x;
       this._panY = clamped.y;
+      this._scheduleZoomTransform();
     }
   }
 
@@ -1106,6 +1410,8 @@ export class FrigateDoorbellCard extends LitElement {
       this._zoomScale = 1;
       this._panX = 0;
       this._panY = 0;
+      this._syncZoomState();
+      this._applyZoomTransform();
     }
   }
 
@@ -1146,14 +1452,6 @@ export class FrigateDoorbellCard extends LitElement {
 
   private _onClipScrubChange(): void {
     this._clipSeeking = false;
-  }
-
-  private _formatClipClock(secs: number): string {
-    if (!Number.isFinite(secs) || secs < 0) return '0:00';
-    const total = Math.floor(secs);
-    const m = Math.floor(total / 60);
-    const s = total % 60;
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
   }
 
   private async _setTalking(enabled: boolean): Promise<void> {
@@ -1226,6 +1524,15 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  private _triggerBrowserDownload(href: string, filename: string): void {
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   private async _downloadClip(event?: FrigateEvent): Promise<void> {
     if (!this._instanceId || this._downloadStatus === 'loading') return;
 
@@ -1233,25 +1540,19 @@ export class FrigateDoorbellCard extends LitElement {
     const targetRec = !targetEvent ? this._selectedRecording : null;
     if (!targetEvent && !targetRec) return;
 
-    const cameraName =
-      this._config.frigate_camera_name ||
-      inferFrigateCameraName(this._config.camera_entity, this.hass);
-
-    let url = '';
+    const cameraName = this._getCameraName();
+    let apiPath = '';
     let filename = '';
+
     if (targetEvent) {
-      url = this.hass.hassUrl(
-        `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(targetEvent.id)}/clip.mp4`,
-      );
+      apiPath = `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(targetEvent.id)}/clip.mp4`;
       const stamp = new Date(targetEvent.start_time * 1000)
         .toISOString()
         .replace(/[:.]/g, '-')
         .slice(0, 19);
       filename = `${targetEvent.camera || cameraName}_${targetEvent.label}_${stamp}.mp4`;
     } else if (targetRec) {
-      url = this.hass.hassUrl(
-        `/api/frigate/${encodeURIComponent(this._instanceId)}/recording/${encodeURIComponent(cameraName)}/start/${Math.floor(targetRec.startTime)}/end/${Math.floor(targetRec.endTime)}?download=true`,
-      );
+      apiPath = `/api/frigate/${encodeURIComponent(this._instanceId)}/recording/${encodeURIComponent(cameraName)}/start/${Math.floor(targetRec.startTime)}/end/${Math.floor(targetRec.endTime)}?download=true`;
       const stamp = new Date(targetRec.startTime * 1000)
         .toISOString()
         .replace(/[:.]/g, '-')
@@ -1261,30 +1562,31 @@ export class FrigateDoorbellCard extends LitElement {
 
     this._downloadStatus = 'loading';
     try {
-      const accessToken = this.hass?.auth?.data?.access_token;
-      const resp = await fetch(url, {
-        headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
-      });
-      if (!resp.ok) {
-        throw new Error(`HTTP ${resp.status}`);
+      const signedUrl = await signPath(this.hass, apiPath);
+      if (signedUrl) {
+        this._triggerBrowserDownload(signedUrl, filename);
+        this._downloadStatus = 'success';
+      } else {
+        const accessToken = this.hass?.auth?.data?.access_token;
+        const resp = await fetch(this.hass.hassUrl(apiPath), {
+          headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        const blob = await resp.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        this._triggerBrowserDownload(blobUrl, filename);
+        this._setManagedTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+        this._downloadStatus = 'success';
       }
-      const blob = await resp.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
-      this._downloadStatus = 'success';
     } catch (err) {
       console.warn('[ha-friendly-frigate-viewer] Failed to download clip:', err);
       this._downloadStatus = 'error';
       this._error = `Failed to download clip: ${String(err)}`;
     }
 
-    window.setTimeout(() => {
+    this._setManagedTimeout(() => {
       this._downloadStatus = 'idle';
     }, 3000);
   }
@@ -1318,34 +1620,15 @@ export class FrigateDoorbellCard extends LitElement {
 
     this.requestUpdate();
 
-    window.setTimeout(() => {
+    this._setManagedTimeout(() => {
       const next = { ...this._aiStatus };
       delete next[event.id];
       this._aiStatus = next;
     }, 5000);
   }
 
-  private _toLocalIsoDate(epochSec: number): string {
-    const d = new Date(epochSec * 1000);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${day}`;
-  }
-
   private _activeCalendarDate(): string {
-    return this._scrollDateIso || this._selectedDate || this._toLocalIsoDate(Date.now() / 1000);
-  }
-
-  private _formatDayHeader(epochSec: number): string {
-    const d = new Date(epochSec * 1000);
-    const today = new Date();
-    const yesterday = new Date();
-    yesterday.setDate(today.getDate() - 1);
-
-    if (d.toDateString() === today.toDateString()) return 'Today';
-    if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
-    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    return this._scrollDateIso || this._selectedDate || toLocalIsoDate(Date.now() / 1000);
   }
 
   private _formatDuration(ev: FrigateEvent): string {
@@ -1357,33 +1640,13 @@ export class FrigateDoorbellCard extends LitElement {
   private _dateButtonLabel(): string {
     if (this._scrollDateLabel) return this._scrollDateLabel;
     if (!this._selectedDate) return 'Today';
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = toLocalIsoDate(Date.now() / 1000);
     if (this._selectedDate === todayIso) return 'Today';
-    return new Date(`${this._selectedDate}T12:00:00`).toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-    });
-  }
-
-  private _getFilteredEvents(): FrigateEvent[] {
-    const q = this._searchQuery.trim().toLowerCase();
-    if (!q) return this._events;
-    return this._events.filter((ev) => {
-      const haystack = [
-        ev.label,
-        ev.sub_label ?? '',
-        ev.data?.description ?? '',
-        ev._aiDescription ?? '',
-        ev.zones.join(' '),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
-    });
+    return formatDayHeader(Math.floor(new Date(`${this._selectedDate}T12:00:00`).getTime() / 1000));
   }
 
   private _renderGroupedList() {
-    const events = this._getFilteredEvents();
+    const events = this._filteredEvents;
     if (events.length === 0) {
       return html`<div class="empty-state">
         ${this._initialLoading
@@ -1394,112 +1657,121 @@ export class FrigateDoorbellCard extends LitElement {
       </div>`;
     }
 
+    const now = new Date();
     let lastGroup = '';
-    return events.map((ev) => {
-      const group = this._formatDayHeader(ev.start_time);
-      const dateIso = this._toLocalIsoDate(ev.start_time);
-      const showHeader = group !== lastGroup;
-      lastGroup = group;
 
-      const isSelected = this._selectedEvent?.id === ev.id;
-      const timeStr = new Date(ev.start_time * 1000).toLocaleTimeString([], {
-        hour: 'numeric',
-        minute: '2-digit',
-      });
-      const thumbUrl = this._instanceId
-        ? getEventThumbnailUrl(this.hass, this._instanceId, ev.id)
-        : '';
-      const aiText = ev.data?.description ?? ev._aiDescription;
+    return repeat(
+      events,
+      (ev) => ev.id,
+      (ev) => {
+        const group = formatDayHeader(ev.start_time, now);
+        const dateIso = toLocalIsoDate(ev.start_time);
+        const showHeader = group !== lastGroup;
+        lastGroup = group;
 
-      return html`
-        ${showHeader ? html`<div class="day-header" data-date-iso=${dateIso}>${group}</div>` : null}
-        <div
-          class="event-card ${isSelected ? 'selected' : ''}"
-          data-day=${group}
-          data-date-iso=${dateIso}
-          @click=${() => void this._selectEvent(ev)}
-        >
-          <img class="event-thumb" src=${thumbUrl} alt=${ev.label} loading="lazy" />
-          <div class="event-meta">
-            <div class="event-title">${ev.label}${ev.sub_label ? ` · ${ev.sub_label}` : ''}</div>
-            ${aiText ? html`<div class="event-ai">${aiText}</div>` : null}
-            <div class="event-sub">${timeStr} · ${this._formatDuration(ev)}</div>
+        const isSelected = this._selectedEvent?.id === ev.id;
+        const timeStr = formatShortTime(ev.start_time);
+        const thumbUrl = this._instanceId
+          ? getEventThumbnailUrl(this.hass, this._instanceId, ev.id)
+          : '';
+        const aiText = ev.data?.description ?? ev._aiDescription;
+
+        return html`
+          ${showHeader ? html`<div class="day-header" data-date-iso=${dateIso}>${group}</div>` : null}
+          <div
+            class="event-card ${isSelected ? 'selected' : ''}"
+            data-day=${group}
+            data-date-iso=${dateIso}
+            @click=${() => void this._selectEvent(ev)}
+          >
+            <img
+              class="event-thumb"
+              src=${thumbUrl}
+              alt=${ev.label}
+              loading="lazy"
+              decoding="async"
+            />
+            <div class="event-meta">
+              <div class="event-title">${ev.label}${ev.sub_label ? ` · ${ev.sub_label}` : ''}</div>
+              ${aiText ? html`<div class="event-ai">${aiText}</div>` : null}
+              <div class="event-sub">${timeStr} · ${this._formatDuration(ev)}</div>
+            </div>
+            ${isSelected
+              ? html`
+                  <button
+                    class="event-more-btn"
+                    title=${ev.retain_indefinitely ? 'Unstar / unretain clip' : 'Star / retain clip'}
+                    @click=${(e: Event) => {
+                      e.stopPropagation();
+                      void this._toggleRetain(ev);
+                    }}
+                  >
+                    <ha-icon
+                      icon=${ev.retain_indefinitely ? 'mdi:star' : 'mdi:star-outline'}
+                      style="--mdc-icon-size: 18px;"
+                    ></ha-icon>
+                  </button>
+                  <button
+                    class="event-more-btn ${this._downloadStatus === 'success' ? 'success' : ''} ${this._downloadStatus === 'error' ? 'error' : ''}"
+                    title="Download clip"
+                    @click=${(e: Event) => {
+                      e.stopPropagation();
+                      void this._downloadClip(ev);
+                    }}
+                  >
+                    <ha-icon
+                      icon=${this._downloadStatus === 'loading'
+                        ? 'mdi:loading'
+                        : this._downloadStatus === 'success'
+                          ? 'mdi:check'
+                          : this._downloadStatus === 'error'
+                            ? 'mdi:close'
+                            : 'mdi:download'}
+                      class=${this._downloadStatus === 'loading' ? 'spin' : ''}
+                      style="--mdc-icon-size: 18px;"
+                    ></ha-icon>
+                  </button>
+                  ${this._config.ai_provider &&
+                  this._config.ai_provider !== 'none' &&
+                  this._config.ai_provider !== 'frigate_genai'
+                    ? (() => {
+                        const st = this._aiStatus[ev.id];
+                        const icon =
+                          st === 'loading'
+                            ? 'mdi:loading'
+                            : st === 'success'
+                              ? 'mdi:check'
+                              : st === 'error'
+                                ? 'mdi:close'
+                                : '';
+                        return html`
+                          <button
+                            class="event-more-btn ${st === 'success' ? 'success' : ''} ${st === 'error' ? 'error' : ''}"
+                            title="Regenerate AI description"
+                            @click=${(e: Event) => {
+                              e.stopPropagation();
+                              if (st !== 'loading') {
+                                void this._describeEvent(ev, true);
+                              }
+                            }}
+                          >
+                            ${icon
+                              ? html`<ha-icon
+                                  icon=${icon}
+                                  class=${st === 'loading' ? 'spin' : ''}
+                                  style="--mdc-icon-size: 18px;"
+                                ></ha-icon>`
+                              : '✨'}
+                          </button>
+                        `;
+                      })()
+                    : null}
+                `
+              : null}
           </div>
-          ${isSelected
-            ? html`
-                <button
-                  class="event-more-btn"
-                  title=${ev.retain_indefinitely ? 'Unstar / unretain clip' : 'Star / retain clip'}
-                  @click=${(e: Event) => {
-                    e.stopPropagation();
-                    void this._toggleRetain(ev);
-                  }}
-                >
-                  <ha-icon
-                    icon=${ev.retain_indefinitely ? 'mdi:star' : 'mdi:star-outline'}
-                    style="--mdc-icon-size: 18px;"
-                  ></ha-icon>
-                </button>
-                <button
-                  class="event-more-btn ${this._downloadStatus === 'success' ? 'success' : ''} ${this._downloadStatus === 'error' ? 'error' : ''}"
-                  title="Download clip"
-                  @click=${(e: Event) => {
-                    e.stopPropagation();
-                    void this._downloadClip(ev);
-                  }}
-                >
-                  <ha-icon
-                    icon=${this._downloadStatus === 'loading'
-                      ? 'mdi:loading'
-                      : this._downloadStatus === 'success'
-                        ? 'mdi:check'
-                        : this._downloadStatus === 'error'
-                          ? 'mdi:close'
-                          : 'mdi:download'}
-                    class=${this._downloadStatus === 'loading' ? 'spin' : ''}
-                    style="--mdc-icon-size: 18px;"
-                  ></ha-icon>
-                </button>
-                ${this._config.ai_provider &&
-                this._config.ai_provider !== 'none' &&
-                this._config.ai_provider !== 'frigate_genai'
-                  ? (() => {
-                      const st = this._aiStatus[ev.id];
-                      const icon =
-                        st === 'loading'
-                          ? 'mdi:loading'
-                          : st === 'success'
-                            ? 'mdi:check'
-                            : st === 'error'
-                              ? 'mdi:close'
-                              : '';
-                      return html`
-                        <button
-                          class="event-more-btn ${st === 'success' ? 'success' : ''} ${st === 'error' ? 'error' : ''}"
-                          title="Regenerate AI description"
-                          @click=${(e: Event) => {
-                            e.stopPropagation();
-                            if (st !== 'loading') {
-                              void this._describeEvent(ev, true);
-                            }
-                          }}
-                        >
-                          ${icon
-                            ? html`<ha-icon
-                                icon=${icon}
-                                class=${st === 'loading' ? 'spin' : ''}
-                                style="--mdc-icon-size: 18px;"
-                              ></ha-icon>`
-                            : '✨'}
-                        </button>
-                      `;
-                    })()
-                  : null}
-              `
-            : null}
-        </div>
-      `;
-    });
+        `;
+      },
+    );
   }
 
   render() {
@@ -1508,9 +1780,9 @@ export class FrigateDoorbellCard extends LitElement {
     const isLive = this._selectedEvent === null && this._selectedRecording === null;
     const camAttrs = this.hass?.states[this._config.camera_entity]?.attributes;
     const accessToken = typeof camAttrs?.access_token === 'string' ? camAttrs.access_token : '';
-    const fallbackStreamUrl = accessToken
+    const fallbackUrl = accessToken
       ? this.hass.hassUrl(
-          `/api/camera_proxy_stream/${encodeURIComponent(this._config.camera_entity)}?token=${encodeURIComponent(accessToken)}`,
+          `${this._useMjpegFallback ? '/api/camera_proxy_stream/' : '/api/camera_proxy/'}${encodeURIComponent(this._config.camera_entity)}?token=${encodeURIComponent(accessToken)}`,
         )
       : '';
 
@@ -1523,9 +1795,6 @@ export class FrigateDoorbellCard extends LitElement {
         <div class="video-stage ${this._pseudoFullscreen ? 'pseudo-fullscreen' : ''}">
           <div
             class="video-zoom-layer"
-            style=${this._zoomScale > 1.01 || this._panX !== 0 || this._panY !== 0
-              ? `transform: translate(${this._panX}px, ${this._panY}px) scale(${this._zoomScale}); will-change: transform;`
-              : ''}
             @pointerdown=${this._onVideoPointerDown}
             @pointermove=${this._onVideoPointerMove}
             @pointerup=${this._onVideoPointerUp}
@@ -1553,8 +1822,8 @@ export class FrigateDoorbellCard extends LitElement {
                         ? ''
                         : 'position:absolute;inset:0;opacity:0;pointer-events:none;'}
                     ></video>
-                    ${!this._webrtcConnected && fallbackStreamUrl
-                      ? html`<img src=${fallbackStreamUrl} alt="Live camera stream" />`
+                    ${!this._webrtcConnected && fallbackUrl
+                      ? html`<img src=${fallbackUrl} alt="Live camera stream" />`
                       : null}
                   `
               : html`<video
@@ -1591,8 +1860,8 @@ export class FrigateDoorbellCard extends LitElement {
                     ></ha-icon>
                   </button>
                   <span class="clip-time">
-                    ${this._formatClipClock(this._clipCurrentTime)} /
-                    ${this._formatClipClock(this._clipDuration)}
+                    ${formatClipClock(this._clipCurrentTime)} /
+                    ${formatClipClock(this._clipDuration)}
                   </span>
                   <input
                     class="clip-range"
@@ -1615,7 +1884,7 @@ export class FrigateDoorbellCard extends LitElement {
                 : html`<span>${this._clipTimeLabel}</span>`}
             </div>
             <div class="overlay-actions">
-              ${this._zoomScale > 1.05
+              ${this._isZoomed
                 ? html`
                     <button
                       class="icon-pill-btn"
@@ -1729,7 +1998,7 @@ export class FrigateDoorbellCard extends LitElement {
                     .value=${this._searchQuery}
                     @focus=${() => (this._searchFocused = true)}
                     @blur=${() => {
-                      window.setTimeout(() => {
+                      this._setManagedTimeout(() => {
                         this._searchFocused = false;
                       }, 150);
                     }}
@@ -1755,7 +2024,7 @@ export class FrigateDoorbellCard extends LitElement {
           ${this._showFilters
             ? html`
                 <div class="filter-bar">
-                  ${[null, 'person', 'vehicle', 'car', 'package', 'dog', 'cat'].map(
+                  ${[null, ...this._availableLabels].map(
                     (label) => html`
                       <button
                         class="filter-chip ${this._selectedLabel === label ? 'selected' : ''}"
@@ -1779,7 +2048,7 @@ export class FrigateDoorbellCard extends LitElement {
                   <hffv-timeline-view
                     .hass=${this.hass}
                     .instanceId=${this._instanceId ?? ''}
-                    .events=${this._getFilteredEvents()}
+                    .events=${this._filteredEvents}
                     .recordings=${this._recordings}
                     .selectedEventId=${this._selectedEvent?.id ?? ''}
                     .selectedRecordingStart=${this._selectedRecording?.startTime ?? 0}

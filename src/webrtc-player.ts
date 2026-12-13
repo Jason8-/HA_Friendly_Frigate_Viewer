@@ -1,19 +1,22 @@
 import type { HomeAssistant } from './types';
 
 export interface WebRtcSession {
-  pc: RTCPeerConnection;
-  sessionId: string;
-  localAudioTrack: MediaStreamTrack | null;
-  supportsTwoWayAudio: boolean;
+  readonly pc: RTCPeerConnection;
+  readonly sessionId: string;
+  readonly localAudioTrack: MediaStreamTrack | null;
+  readonly supportsTwoWayAudio: boolean;
   setTalkEnabled: (enabled: boolean) => Promise<boolean>;
   close: () => Promise<void>;
 }
+
+const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.home-assistant.io:3478' }];
+const BASE_PROXY_ROUTES = ['webrtc/api/ws', 'go2rtc/ws/api/ws', 'go2rtc/ws/ws'] as const;
 
 /**
  * Inspect the remote SDP answer to see if the camera/go2rtc accepted
  * incoming audio (`sendrecv` or `recvonly` in the audio media section).
  */
-function sdpAnswerAcceptsAudio(sdp: string): boolean {
+export function sdpAnswerAcceptsAudio(sdp: string): boolean {
   const sections = sdp.split(/\r?\nm=/);
   const audioSection = sections.find((s) => s.startsWith('audio '));
   if (!audioSection) return false;
@@ -22,6 +25,31 @@ function sdpAnswerAcceptsAudio(sdp: string): boolean {
   // Remote must explicitly accept incoming audio (`sendrecv` or `recvonly`)
   if (/\r?\na=(sendonly|inactive)\b/.test(audioSection)) return false;
   return /\r?\na=(sendrecv|recvonly)\b/.test(audioSection);
+}
+
+/**
+ * Fetch WebRTC client ICE servers (including HA Cloud TURN or user-configured servers)
+ * via Home Assistant's `camera/webrtc/get_client_config`, falling back safely.
+ */
+async function fetchHaIceServers(hass: HomeAssistant, entityId: string): Promise<RTCIceServer[]> {
+  try {
+    const res = await hass.callWS<{
+      configuration?: { iceServers?: RTCIceServer[] };
+      iceServers?: RTCIceServer[];
+    }>({
+      type: 'camera/webrtc/get_client_config',
+      entity_id: entityId,
+    });
+    if (Array.isArray(res?.configuration?.iceServers)) {
+      return res.configuration.iceServers;
+    }
+    if (Array.isArray(res?.iceServers)) {
+      return res.iceServers;
+    }
+  } catch {
+    // Older Home Assistant cores may not support camera/webrtc/get_client_config
+  }
+  return DEFAULT_ICE_SERVERS;
 }
 
 /**
@@ -42,45 +70,60 @@ export async function startWebRtcStream(
   instanceId?: string | null,
   go2rtcVerifiedTwoWay?: boolean,
 ): Promise<WebRtcSession> {
-  const pc = new RTCPeerConnection({
-    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-  });
+  const iceServers = await fetchHaIceServers(hass, entityId);
+
+  // Reuse a single MediaStream so adding audio + video tracks doesn't reset video playback
+  const remoteStream = new MediaStream();
+  videoEl.srcObject = remoteStream;
 
   let localAudioTrack: MediaStreamTrack | null = null;
   let supportsTwoWayAudio = false;
+  let activePc!: RTCPeerConnection;
+  let audioTransceiver!: RTCRtpTransceiver;
+  let localDescSetOnCurrentPc = false;
 
-  // Receive video from camera
-  pc.addTransceiver('video', { direction: 'recvonly' });
+  const createPeerConnection = (): RTCPeerConnection => {
+    if (activePc) {
+      activePc.ontrack = null;
+      activePc.onicecandidate = null;
+      activePc.close();
+    }
+    const nextPc = new RTCPeerConnection({ iceServers });
+    localDescSetOnCurrentPc = false;
 
-  // Keep a direct reference to the audio transceiver so we never confuse it with the video sender
-  const audioTransceiver = pc.addTransceiver('audio', {
-    direction: enableTwoWayAudio ? 'sendrecv' : 'recvonly',
-  });
+    nextPc.addTransceiver('video', { direction: 'recvonly' });
+    audioTransceiver = nextPc.addTransceiver('audio', {
+      direction: enableTwoWayAudio ? 'sendrecv' : 'recvonly',
+    });
 
-  const tracks: MediaStreamTrack[] = [];
-  pc.ontrack = (event) => {
-    const receiver = event.receiver as RTCRtpReceiver & {
-      playoutDelayHint?: number;
-      jitterBufferTarget?: number;
+    nextPc.ontrack = (event) => {
+      const receiver = event.receiver as RTCRtpReceiver & {
+        playoutDelayHint?: number;
+        jitterBufferTarget?: number;
+      };
+      if (receiver) {
+        if ('playoutDelayHint' in receiver) {
+          receiver.playoutDelayHint = 0;
+        }
+        if ('jitterBufferTarget' in receiver) {
+          receiver.jitterBufferTarget = 0;
+        }
+      }
+      if (!remoteStream.getTrackById(event.track.id)) {
+        remoteStream.addTrack(event.track);
+      }
+      if (videoEl.paused) {
+        void videoEl.play().catch(() => {
+          // Autoplay may be blocked until user interaction if unmuted
+        });
+      }
     };
-    if (receiver) {
-      if ('playoutDelayHint' in receiver) {
-        receiver.playoutDelayHint = 0;
-      }
-      if ('jitterBufferTarget' in receiver) {
-        receiver.jitterBufferTarget = 0;
-      }
-    }
-    if (!tracks.includes(event.track)) {
-      tracks.push(event.track);
-    }
-    videoEl.srcObject = new MediaStream(tracks);
-    if (videoEl.paused) {
-      void videoEl.play().catch(() => {
-        // Autoplay may be blocked until user interaction if unmuted
-      });
-    }
+
+    activePc = nextPc;
+    return nextPc;
   };
+
+  createPeerConnection();
 
   let sessionId = '';
   const pendingCandidates: RTCIceCandidateInit[] = [];
@@ -93,6 +136,8 @@ export async function startWebRtcStream(
   const startHaNativeWebRtc = async () => {
     if (fallbackStarted || closed) return;
     fallbackStarted = true;
+
+    const pc = localDescSetOnCurrentPc ? createPeerConnection() : activePc;
     pc.onicecandidate = (event) => {
       if (!event.candidate) return;
       if (sessionId) {
@@ -109,6 +154,7 @@ export async function startWebRtcStream(
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    localDescSetOnCurrentPc = true;
 
     unsubCandidates = await hass.connection.subscribeMessage<{
       type: string;
@@ -117,6 +163,7 @@ export async function startWebRtcStream(
       candidate?: RTCIceCandidateInit;
     }>(
       async (msg) => {
+        if (closed || activePc !== pc) return;
         if (msg.type === 'session' && msg.session_id) {
           sessionId = msg.session_id;
           for (const c of pendingCandidates.splice(0)) {
@@ -131,7 +178,9 @@ export async function startWebRtcStream(
           answered = true;
           // HA's built-in RTSP restream is one-way; do not advertise two-way audio on fallback
           supportsTwoWayAudio = false;
-          console.info('[ha-friendly-frigate-viewer] WebRTC connected via HA native fallback (one-way)');
+          console.info(
+            '[ha-friendly-frigate-viewer] WebRTC connected via HA native fallback (one-way)',
+          );
           onTwoWayAudioSupport?.(false);
           await pc.setRemoteDescription({ type: 'answer', sdp: msg.answer });
         } else if (msg.type === 'candidate' && msg.candidate) {
@@ -146,14 +195,14 @@ export async function startWebRtcStream(
     );
   };
 
-  const wsEntries: Array<{ url: string; route?: string }> = [];
+  type RouteTarget = { directUrl?: string; proxyRoute?: string };
+  const routeTargets: RouteTarget[] = [];
   const cleanGo2rtc = go2rtcUrl?.trim().replace(/\/+$/, '');
   if (cleanGo2rtc && /^https?:/i.test(cleanGo2rtc) && streamName) {
     const resolved = new URL(`${cleanGo2rtc}/api/ws?src=${encodeURIComponent(streamName)}`);
     resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsEntries.push({ url: resolved.toString() });
+    routeTargets.push({ directUrl: resolved.toString() });
   } else if (instanceId && streamName) {
-    const baseRoutes = ['webrtc/api/ws', 'go2rtc/ws/api/ws', 'go2rtc/ws/ws'];
     let cachedRoute: string | null = null;
     try {
       cachedRoute = localStorage.getItem(`hffv_webrtc_route_${instanceId}`);
@@ -161,42 +210,59 @@ export async function startWebRtcStream(
       // Ignore storage errors
     }
     const orderedRoutes =
-      cachedRoute && baseRoutes.includes(cachedRoute)
-        ? [cachedRoute, ...baseRoutes.filter((r) => r !== cachedRoute)]
-        : baseRoutes;
-
-    const signedEntries = await Promise.all(
-      orderedRoutes.map(async (proxyRoute) => {
-        try {
-          const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${proxyRoute}?src=${encodeURIComponent(streamName)}`;
-          const signed = await hass.callWS<{ path: string }>({
-            type: 'auth/sign_path',
-            path: basePath,
-          });
-          const resolved = new URL(
-            hass.hassUrl(signed.path),
-            window.location.origin,
-          );
-          resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
-          return { url: resolved.toString(), route: proxyRoute };
-        } catch {
-          return null;
-        }
-      }),
-    );
-    for (const entry of signedEntries) {
-      if (entry) wsEntries.push(entry);
+      cachedRoute && (BASE_PROXY_ROUTES as readonly string[]).includes(cachedRoute)
+        ? [cachedRoute, ...BASE_PROXY_ROUTES.filter((r) => r !== cachedRoute)]
+        : [...BASE_PROXY_ROUTES];
+    for (const proxyRoute of orderedRoutes) {
+      routeTargets.push({ proxyRoute });
     }
   }
 
-  const connectWsAt = (index: number) => {
+  const addRemoteIceCandidate = async (pc: RTCPeerConnection, candidate: string) => {
+    try {
+      await pc.addIceCandidate({ candidate, sdpMLineIndex: 0 });
+    } catch {
+      try {
+        await pc.addIceCandidate({ candidate, sdpMid: '0' });
+      } catch {
+        // Ignore malformed/end-of-candidates ICE messages
+      }
+    }
+  };
+
+  const resolveRouteUrl = async (target: RouteTarget): Promise<string | null> => {
+    if (target.directUrl) return target.directUrl;
+    if (!target.proxyRoute || !instanceId || !streamName) return null;
+    try {
+      const basePath = `/api/frigate/${encodeURIComponent(instanceId)}/${target.proxyRoute}?src=${encodeURIComponent(streamName)}`;
+      const signed = await hass.callWS<{ path: string }>({
+        type: 'auth/sign_path',
+        path: basePath,
+      });
+      const resolved = new URL(hass.hassUrl(signed.path), window.location.origin);
+      resolved.protocol = resolved.protocol === 'https:' ? 'wss:' : 'ws:';
+      return resolved.toString();
+    } catch {
+      return null;
+    }
+  };
+
+  const connectWsAt = async (index: number): Promise<void> => {
     if (closed) return;
-    if (index >= wsEntries.length) {
-      void startHaNativeWebRtc();
+    if (index >= routeTargets.length) {
+      await startHaNativeWebRtc();
       return;
     }
 
-    const { url: wsUrl, route } = wsEntries[index];
+    const target = routeTargets[index];
+    const wsUrl = await resolveRouteUrl(target);
+    if (closed) return;
+    if (!wsUrl) {
+      await connectWsAt(index + 1);
+      return;
+    }
+
+    const pc = localDescSetOnCurrentPc ? createPeerConnection() : activePc;
     ws = new WebSocket(wsUrl);
 
     pc.onicecandidate = (event) => {
@@ -210,8 +276,10 @@ export async function startWebRtcStream(
     };
 
     ws.onopen = async () => {
+      if (closed || activePc !== pc) return;
       const offer = await pc.createOffer();
       await pc.setLocalDescription(offer);
+      localDescSetOnCurrentPc = true;
       ws?.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }));
     };
 
@@ -219,12 +287,13 @@ export async function startWebRtcStream(
     const queuedRemoteCandidates: string[] = [];
 
     ws.onmessage = async (event) => {
+      if (closed || activePc !== pc) return;
       const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
       if (msg.type === 'webrtc/answer' && msg.value) {
         answered = true;
-        if (instanceId && route) {
+        if (instanceId && target.proxyRoute) {
           try {
-            localStorage.setItem(`hffv_webrtc_route_${instanceId}`, route);
+            localStorage.setItem(`hffv_webrtc_route_${instanceId}`, target.proxyRoute);
           } catch {
             // Ignore storage errors
           }
@@ -244,22 +313,14 @@ export async function startWebRtcStream(
         await pc.setRemoteDescription({ type: 'answer', sdp: msg.value });
         remoteDescSet = true;
         for (const cand of queuedRemoteCandidates.splice(0)) {
-          try {
-            await pc.addIceCandidate({ candidate: cand, sdpMid: '0' });
-          } catch {
-            // Ignore malformed ICE candidate
-          }
+          await addRemoteIceCandidate(pc, cand);
         }
       } else if (msg.type === 'webrtc/candidate' && msg.value) {
         if (!remoteDescSet) {
           queuedRemoteCandidates.push(msg.value);
           return;
         }
-        try {
-          await pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' });
-        } catch {
-          // Ignore malformed/end-of-candidates ICE messages
-        }
+        await addRemoteIceCandidate(pc, msg.value);
       }
     };
 
@@ -271,14 +332,14 @@ export async function startWebRtcStream(
         ws.close();
         ws = null;
       }
-      connectWsAt(index + 1);
+      void connectWsAt(index + 1);
     };
     ws.onerror = tryNext;
     ws.onclose = tryNext;
   };
 
-  if (wsEntries.length > 0) {
-    connectWsAt(0);
+  if (routeTargets.length > 0) {
+    void connectWsAt(0);
   } else {
     await startHaNativeWebRtc();
   }
@@ -338,11 +399,15 @@ export async function startWebRtcStream(
       }
       unsubCandidates = null;
     }
-    pc.close();
+    activePc.ontrack = null;
+    activePc.onicecandidate = null;
+    activePc.close();
   };
 
   return {
-    pc,
+    get pc() {
+      return activePc;
+    },
     get sessionId() {
       return sessionId;
     },

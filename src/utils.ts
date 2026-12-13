@@ -1,0 +1,308 @@
+import type { FrigateEvent, FrigateRecordingSegment } from './types';
+
+export interface RecordingSlot {
+  startTime: number;
+  endTime: number;
+}
+
+export type TimelineItem =
+  | { kind: 'event'; time: number; event: FrigateEvent }
+  | { kind: 'slot'; time: number; slot: RecordingSlot };
+
+const dayHeaderFormatter = new Intl.DateTimeFormat(undefined, {
+  month: 'short',
+  day: 'numeric',
+});
+
+const shortTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+const hourLabelFormatter = new Intl.DateTimeFormat(undefined, {
+  hour: 'numeric',
+});
+
+const monthYearFormatter = new Intl.DateTimeFormat(undefined, {
+  month: 'long',
+  year: 'numeric',
+});
+
+/** Format an epoch timestamp (seconds) as local `YYYY-MM-DD`. */
+export function toLocalIsoDate(epochSec: number): string {
+  const d = new Date(epochSec * 1000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** Format an epoch timestamp (seconds) as `Today`, `Yesterday`, or `Mon D`. */
+export function formatDayHeader(epochSec: number, now = new Date()): string {
+  const d = new Date(epochSec * 1000);
+  if (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  ) {
+    return 'Today';
+  }
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate()
+  ) {
+    return 'Yesterday';
+  }
+  return dayHeaderFormatter.format(d);
+}
+
+/** Format an epoch timestamp (seconds) as localized short time (e.g. `12:01 PM`). */
+export function formatShortTime(epochSec: number): string {
+  return shortTimeFormatter.format(new Date(epochSec * 1000));
+}
+
+/** Format an epoch timestamp (seconds) as localized hour label (e.g. `12 PM`). */
+export function formatHourLabel(epochSec: number): string {
+  return hourLabelFormatter.format(new Date(epochSec * 1000));
+}
+
+/** Format year + 0-indexed month as `Month YYYY`. */
+export function formatMonthYear(year: number, month: number): string {
+  return monthYearFormatter.format(new Date(year, month, 1));
+}
+
+/** Format playback seconds as `m:ss`. */
+export function formatClipClock(secs: number): string {
+  if (!Number.isFinite(secs) || secs < 0) return '0:00';
+  const total = Math.floor(secs);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s < 10 ? '0' : ''}${s}`;
+}
+
+/** Compute the earliest year/month present in `activeDays` (falling back to current month). */
+export function getMinYearMonth(
+  activeDays: readonly string[],
+  now = new Date(),
+): { year: number; month: number } {
+  let earliest: string | null = null;
+  for (const d of activeDays) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!earliest || d < earliest)) {
+      earliest = d;
+    }
+  }
+  if (!earliest) {
+    return { year: now.getFullYear(), month: now.getMonth() };
+  }
+  return {
+    year: Number(earliest.slice(0, 4)),
+    month: Number(earliest.slice(5, 7)) - 1,
+  };
+}
+
+/** Clamp pan offsets to keep scaled video within its stage bounds. */
+export function clampPan(
+  x: number,
+  y: number,
+  scale: number,
+  stageWidth: number,
+  stageHeight: number,
+): { x: number; y: number } {
+  if (stageWidth <= 0 || stageHeight <= 0 || scale <= 1) {
+    return { x: 0, y: 0 };
+  }
+  const maxX = ((scale - 1) * stageWidth) / 2;
+  const maxY = ((scale - 1) * stageHeight) / 2;
+  return {
+    x: Math.max(-maxX, Math.min(maxX, x)),
+    y: Math.max(-maxY, Math.min(maxY, y)),
+  };
+}
+
+/** Compute updated scale and pan coordinates anchored at a pointer coordinate. */
+export function computeZoomAt(
+  currentScale: number,
+  currentPanX: number,
+  currentPanY: number,
+  nextScale: number,
+  clientX: number,
+  clientY: number,
+  rect: { left: number; top: number; width: number; height: number },
+  prevClientX = clientX,
+  prevClientY = clientY,
+): { scale: number; panX: number; panY: number } {
+  const clampedScale = Math.max(1, Math.min(5, nextScale));
+  if (clampedScale <= 1.02) {
+    return { scale: 1, panX: 0, panY: 0 };
+  }
+  if (rect.width <= 0 || rect.height <= 0) {
+    return { scale: clampedScale, panX: currentPanX, panY: currentPanY };
+  }
+
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const ratio = clampedScale / currentScale;
+
+  const rawX = clientX - cx - ratio * (prevClientX - cx - currentPanX);
+  const rawY = clientY - cy - ratio * (prevClientY - cy - currentPanY);
+  const clamped = clampPan(rawX, rawY, clampedScale, rect.width, rect.height);
+
+  return {
+    scale: clampedScale,
+    panX: clamped.x,
+    panY: clamped.y,
+  };
+}
+
+/**
+ * Merge events with optional continuous recording 15-minute scrubbing slots in O((R + S) log R).
+ * Generates recording slots even when `events` is empty so continuous-only days remain scrubbable.
+ */
+export function buildTimelineItems(
+  events: readonly FrigateEvent[],
+  recordings: readonly FrigateRecordingSegment[],
+  stepSeconds = 15 * 60,
+): TimelineItem[] {
+  const items: TimelineItem[] = events.map((ev) => ({
+    kind: 'event',
+    time: ev.start_time,
+    event: ev,
+  }));
+
+  if (recordings.length > 0 && stepSeconds > 0) {
+    let minT = Infinity;
+    let maxT = -Infinity;
+    for (const r of recordings) {
+      if (r.start_time < minT) minT = r.start_time;
+      if (r.end_time > maxT) maxT = r.end_time;
+    }
+
+    if (Number.isFinite(minT) && Number.isFinite(maxT) && maxT >= minT) {
+      const sortedRecs = [...recordings].sort((a, b) => a.start_time - b.start_time);
+      const eventBuckets = new Set<number>();
+      for (const ev of events) {
+        eventBuckets.add(Math.floor(ev.start_time / stepSeconds));
+      }
+
+      const firstBucketStart = Math.floor(minT / stepSeconds) * stepSeconds;
+      const lastBucketStart = Math.floor(maxT / stepSeconds) * stepSeconds;
+      let recIdx = 0;
+
+      for (let t = firstBucketStart; t <= lastBucketStart; t += stepSeconds) {
+        const bucket = Math.floor(t / stepSeconds);
+        if (eventBuckets.has(bucket)) continue;
+
+        while (recIdx < sortedRecs.length && sortedRecs[recIdx].end_time < t) {
+          recIdx += 1;
+        }
+        if (recIdx < sortedRecs.length && sortedRecs[recIdx].start_time <= t + stepSeconds) {
+          items.push({
+            kind: 'slot',
+            time: t,
+            slot: { startTime: t, endTime: Math.min(t + stepSeconds, maxT) },
+          });
+        }
+      }
+    }
+  }
+
+  items.sort((a, b) => b.time - a.time);
+  return items;
+}
+
+/**
+ * Merge a freshly fetched top page of events with older paginated events already loaded
+ * via infinite scroll, preserving older history while keeping edits/deletions in the latest window accurate.
+ */
+export function mergeLatestEvents(
+  existing: readonly FrigateEvent[],
+  freshPage: readonly FrigateEvent[],
+): FrigateEvent[] {
+  if (freshPage.length === 0) return [];
+
+  let minFreshTime = Infinity;
+  const freshIds = new Set<string>();
+  for (const ev of freshPage) {
+    freshIds.add(ev.id);
+    if (ev.start_time < minFreshTime) {
+      minFreshTime = ev.start_time;
+    }
+  }
+
+  const older = existing.filter((ev) => ev.start_time < minFreshTime && !freshIds.has(ev.id));
+  return [...freshPage, ...older];
+}
+
+export interface ParsedEventSubPayload {
+  type?: string;
+  camera?: string;
+  id?: string;
+  hasClip?: boolean;
+  endTime?: number | null;
+  falsePositive?: boolean;
+  subLabel?: string | null;
+  description?: string;
+}
+
+/**
+ * Safely parse a `frigate/events/subscribe` WebSocket message (JSON string or object).
+ */
+export function parseEventSubscriptionPayload(msg: unknown): ParsedEventSubPayload | null {
+  let obj: unknown = msg;
+  if (typeof msg === 'string') {
+    try {
+      obj = JSON.parse(msg);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+
+  const rec = obj as Record<string, unknown>;
+  const after = (rec.after && typeof rec.after === 'object' ? rec.after : undefined) as
+    | Record<string, unknown>
+    | undefined;
+  const before = (rec.before && typeof rec.before === 'object' ? rec.before : undefined) as
+    | Record<string, unknown>
+    | undefined;
+
+  const camera =
+    typeof after?.camera === 'string'
+      ? after.camera
+      : typeof before?.camera === 'string'
+        ? before.camera
+        : typeof rec.camera === 'string'
+          ? rec.camera
+          : undefined;
+  const id =
+    typeof after?.id === 'string'
+      ? after.id
+      : typeof before?.id === 'string'
+        ? before.id
+        : typeof rec.id === 'string'
+          ? rec.id
+          : undefined;
+  const data =
+    after?.data && typeof after.data === 'object'
+      ? (after.data as Record<string, unknown>)
+      : undefined;
+
+  return {
+    type: typeof rec.type === 'string' ? rec.type : undefined,
+    camera,
+    id,
+    hasClip: typeof after?.has_clip === 'boolean' ? after.has_clip : undefined,
+    endTime:
+      after && 'end_time' in after
+        ? (typeof after.end_time === 'number' ? after.end_time : null)
+        : undefined,
+    falsePositive: typeof after?.false_positive === 'boolean' ? after.false_positive : undefined,
+    subLabel:
+      after && 'sub_label' in after
+        ? (typeof after.sub_label === 'string' ? after.sub_label : null)
+        : undefined,
+    description: typeof data?.description === 'string' ? data.description : undefined,
+  };
+}

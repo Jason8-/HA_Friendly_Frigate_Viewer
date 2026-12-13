@@ -67,7 +67,7 @@ interface Go2RtcProducer {
   medias?: string[];
 }
 
-function producerHasTwoWayAudio(p: Go2RtcProducer): boolean {
+export function producerHasTwoWayAudio(p: Go2RtcProducer): boolean {
   if (typeof p.url === 'string' && p.url.toLowerCase().startsWith('onvif://')) {
     return true;
   }
@@ -155,7 +155,7 @@ export interface FetchEventsOptions {
  * `frigate/recordings/get`) return JSON-encoded strings on some versions of
  * `frigate-hass-integration`. Normalize both arrays and JSON strings.
  */
-function parseWsArray<T>(result: unknown): T[] {
+export function parseWsArray<T>(result: unknown): T[] {
   if (Array.isArray(result)) return result as T[];
   if (typeof result === 'string') {
     try {
@@ -286,6 +286,22 @@ export function getEventClipUrl(
   return hass.hassUrl(
     `/api/frigate/${encodeURIComponent(instanceId)}/vod/event/${encodeURIComponent(eventId)}/master.m3u8`,
   );
+}
+
+/**
+ * Request a short-lived signed URL from Home Assistant (`auth/sign_path`)
+ * so native `<video>` / `<a>` downloads stream without buffering blobs in JS memory.
+ */
+export async function signPath(hass: HomeAssistant, path: string): Promise<string | null> {
+  try {
+    const signed = await hass.callWS<{ path: string }>({
+      type: 'auth/sign_path',
+      path,
+    });
+    return signed?.path ? hass.hassUrl(signed.path) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

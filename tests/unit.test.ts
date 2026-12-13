@@ -1,0 +1,207 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  inferFrigateCameraName,
+  parseWsArray,
+  producerHasTwoWayAudio,
+} from '../src/frigate-api.ts';
+import type { FrigateEvent, FrigateRecordingSegment } from '../src/types.ts';
+import {
+  buildTimelineItems,
+  clampPan,
+  computeZoomAt,
+  formatClipClock,
+  formatDayHeader,
+  getMinYearMonth,
+  mergeLatestEvents,
+  parseEventSubscriptionPayload,
+  toLocalIsoDate,
+} from '../src/utils.ts';
+import { sdpAnswerAcceptsAudio } from '../src/webrtc-player.ts';
+
+function makeEvent(id: string, startTime: number, label = 'person'): FrigateEvent {
+  return {
+    id,
+    camera: 'front_door',
+    label,
+    start_time: startTime,
+    end_time: startTime + 15,
+    has_clip: true,
+    has_snapshot: true,
+    zones: [],
+  };
+}
+
+test('sdpAnswerAcceptsAudio accepts sendrecv/recvonly and rejects inactive/sendonly/port 0', () => {
+  assert.equal(
+    sdpAnswerAcceptsAudio('v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv'),
+    true,
+  );
+  assert.equal(
+    sdpAnswerAcceptsAudio('v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=recvonly'),
+    true,
+  );
+  assert.equal(
+    sdpAnswerAcceptsAudio('v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly'),
+    false,
+  );
+  assert.equal(
+    sdpAnswerAcceptsAudio('v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=inactive'),
+    false,
+  );
+  assert.equal(
+    sdpAnswerAcceptsAudio('v=0\r\nm=audio 0 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv'),
+    false,
+  );
+  assert.equal(sdpAnswerAcceptsAudio('v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96'), false);
+});
+
+test('producerHasTwoWayAudio detects onvif and backchannel audio medias accurately', () => {
+  assert.equal(producerHasTwoWayAudio({ url: 'onvif://example.invalid:8000' }), true);
+  assert.equal(
+    producerHasTwoWayAudio({ url: 'rtsp://cam/stream', medias: ['video, recvonly, H264', 'audio, sendonly, PCMA'] }),
+    true,
+  );
+  assert.equal(
+    producerHasTwoWayAudio({ url: 'rtsp://cam/stream', medias: ['audio, sendrecv, OPUS'] }),
+    true,
+  );
+  assert.equal(
+    producerHasTwoWayAudio({ url: 'rtsp://cam/stream', medias: ['video, recvonly, H264', 'audio, recvonly, AAC'] }),
+    false,
+  );
+  assert.equal(producerHasTwoWayAudio({}), false);
+});
+
+test('parseWsArray normalizes arrays, JSON strings, and invalid inputs', () => {
+  assert.deepEqual(parseWsArray([1, 2]), [1, 2]);
+  assert.deepEqual(parseWsArray('[{"id":"a"}]'), [{ id: 'a' }]);
+  assert.deepEqual(parseWsArray('{"not":"array"}'), []);
+  assert.deepEqual(parseWsArray('invalid-json'), []);
+  assert.deepEqual(parseWsArray(null), []);
+});
+
+test('inferFrigateCameraName prefers HA attribute and strips stream suffixes', () => {
+  assert.equal(
+    inferFrigateCameraName('camera.front_door_3', {
+      states: {
+        'camera.front_door_3': {
+          entity_id: 'camera.front_door_3',
+          state: 'idle',
+          attributes: { camera_name: 'front_door' },
+          last_changed: '',
+          last_updated: '',
+        },
+      },
+      services: {},
+      config: { time_zone: 'UTC', language: 'en' },
+      callWS: async () => undefined as never,
+      callService: async () => undefined,
+      connection: { subscribeMessage: async () => async () => {} },
+      hassUrl: (p = '') => p,
+    }),
+    'front_door',
+  );
+  assert.equal(inferFrigateCameraName('camera.driveway_fluent'), 'driveway');
+  assert.equal(inferFrigateCameraName('camera.porch_sub'), 'porch');
+});
+
+test('buildTimelineItems generates slots even with zero events and handles large recording arrays without stack overflow', () => {
+  const recOnly: FrigateRecordingSegment[] = [
+    { id: 'r1', start_time: 1000, end_time: 2800, duration: 1800, events: 0, motion: 0 },
+  ];
+  const slotsOnly = buildTimelineItems([], recOnly, 900);
+  assert.equal(slotsOnly.length, 3);
+  assert.equal(slotsOnly[0].kind, 'slot');
+
+  // 20,000 segments would overflow Math.min(...arr) spread on V8; verify O(R log R) path works cleanly
+  const manyRecs: FrigateRecordingSegment[] = Array.from({ length: 20000 }, (_, i) => ({
+    id: `r-${i}`,
+    start_time: 1_700_000_000 + i * 10,
+    end_time: 1_700_000_009 + i * 10,
+    duration: 9,
+    events: 0,
+    motion: 0,
+  }));
+  const largeItems = buildTimelineItems([makeEvent('e1', 1_700_000_050)], manyRecs, 900);
+  assert.ok(largeItems.length > 200);
+  assert.equal(largeItems[0].time >= largeItems[largeItems.length - 1].time, true);
+});
+
+test('mergeLatestEvents preserves paginated older events and updates recent page', () => {
+  const existing = [
+    makeEvent('e4', 400),
+    makeEvent('e3', 300),
+    makeEvent('e2', 200),
+    makeEvent('e1', 100),
+  ];
+  const fresh = [makeEvent('e5', 500), makeEvent('e4', 400)];
+  const merged = mergeLatestEvents(existing, fresh);
+  assert.deepEqual(
+    merged.map((e) => e.id),
+    ['e5', 'e4', 'e3', 'e2', 'e1'],
+  );
+  assert.deepEqual(mergeLatestEvents(existing, []), []);
+});
+
+test('parseEventSubscriptionPayload handles JSON string and object payloads', () => {
+  const parsed = parseEventSubscriptionPayload(
+    JSON.stringify({
+      type: 'update',
+      after: {
+        id: '123-abc',
+        camera: 'front_door',
+        has_clip: true,
+        end_time: null,
+        data: { description: 'Person at door' },
+      },
+    }),
+  );
+  assert.equal(parsed?.type, 'update');
+  assert.equal(parsed?.camera, 'front_door');
+  assert.equal(parsed?.id, '123-abc');
+  assert.equal(parsed?.endTime, null);
+  assert.equal(parsed?.description, 'Person at door');
+  assert.equal(parseEventSubscriptionPayload('{bad'), null);
+});
+
+test('getMinYearMonth finds earliest valid date or falls back to current month', () => {
+  const now = new Date(2026, 11, 12); // Dec 12, 2026
+  assert.deepEqual(getMinYearMonth(['2026-10-03', '2026-06-30', 'invalid'], now), {
+    year: 2026,
+    month: 5,
+  });
+  assert.deepEqual(getMinYearMonth([], now), { year: 2026, month: 11 });
+});
+
+test('clampPan and computeZoomAt bound coordinates within stage dimensions', () => {
+  assert.deepEqual(clampPan(50, -50, 1, 400, 300), { x: 0, y: 0 });
+  assert.deepEqual(clampPan(300, -300, 2, 400, 300), { x: 200, y: -150 });
+
+  const zoomed = computeZoomAt(1, 0, 0, 2, 100, 75, { left: 0, top: 0, width: 400, height: 300 });
+  assert.equal(zoomed.scale, 2);
+  assert.equal(zoomed.panX, 100);
+  assert.equal(zoomed.panY, 75);
+
+  const reset = computeZoomAt(2, 100, 75, 1.01, 100, 75, {
+    left: 0,
+    top: 0,
+    width: 400,
+    height: 300,
+  });
+  assert.deepEqual(reset, { scale: 1, panX: 0, panY: 0 });
+});
+
+test('date and clip clock formatting helpers produce consistent local outputs', () => {
+  const now = new Date(2026, 11, 12, 15, 0, 0);
+  const todayEpoch = Math.floor(new Date(2026, 11, 12, 9, 0, 0).getTime() / 1000);
+  const yesterdayEpoch = Math.floor(new Date(2026, 11, 11, 9, 0, 0).getTime() / 1000);
+
+  assert.equal(toLocalIsoDate(todayEpoch), '2026-12-12');
+  assert.equal(formatDayHeader(todayEpoch, now), 'Today');
+  assert.equal(formatDayHeader(yesterdayEpoch, now), 'Yesterday');
+
+  assert.equal(formatClipClock(0), '0:00');
+  assert.equal(formatClipClock(65), '1:05');
+  assert.equal(formatClipClock(Number.NaN), '0:00');
+});

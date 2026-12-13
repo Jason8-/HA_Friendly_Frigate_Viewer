@@ -319,28 +319,96 @@ export function computeNextNewerWindowEnd(
 ): number {
   const afterDateIso = toLocalIsoDate(windowAfterSec);
   let hasValidActiveDays = false;
+  let sameDayEligible = false;
   let nextDayIso: string | null = null;
-  let nextEndOfDay = Infinity;
 
   for (const d of activeDays) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
     hasValidActiveDays = true;
     if (d < afterDateIso) continue;
-    const endOfDay = Math.floor(new Date(`${d}T23:59:59`).getTime() / 1000);
-    if (endOfDay <= windowAfterSec) continue;
+    if (d === afterDateIso) {
+      if (!sameDayEligible) {
+        const endOfDay = Math.floor(new Date(`${d}T23:59:59`).getTime() / 1000);
+        if (endOfDay > windowAfterSec) {
+          sameDayEligible = true;
+          nextDayIso = d;
+        }
+      }
+      continue;
+    }
     if (!nextDayIso || d < nextDayIso) {
       nextDayIso = d;
-      nextEndOfDay = endOfDay;
     }
   }
 
   if (nextDayIso !== null) {
-    return Math.min(nowSec, nextEndOfDay);
+    const endOfDay = Math.floor(new Date(`${nextDayIso}T23:59:59`).getTime() / 1000);
+    return Math.min(nowSec, endOfDay);
   }
   if (hasValidActiveDays) {
     return nowSec;
   }
   return Math.min(nowSec, windowAfterSec + 86400);
+}
+
+/**
+ * Binary search the smallest index `0 <= i < length` for which `isAfterTop(i)` holds,
+ * or `-1` when no element satisfies the predicate.
+ */
+export function findFirstVisibleIndex(
+  length: number,
+  isAfterTop: (index: number) => boolean,
+): number {
+  if (length <= 0) return -1;
+  let lo = 0;
+  let hi = length - 1;
+  let ans = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (isAfterTop(mid)) {
+      ans = mid;
+      hi = mid - 1;
+    } else {
+      lo = mid + 1;
+    }
+  }
+  return ans;
+}
+
+/**
+ * Compute `[after, before]` (epoch seconds) covering either an explicit `YYYY-MM-DD` day
+ * or the min..max day span of `events` (capped at `maxSpanSeconds`), falling back to 24h.
+ */
+export function computeRecordingWindowForEvents(
+  events: readonly FrigateEvent[],
+  selectedDate: string,
+  nowSec: number,
+  maxSpanSeconds = 7 * 86400,
+): { after: number; before: number } {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(selectedDate)) {
+    const start = Math.floor(new Date(`${selectedDate}T00:00:00`).getTime() / 1000);
+    return { after: start, before: start + 86400 };
+  }
+
+  if (events.length === 0) {
+    return { after: nowSec - 86400, before: nowSec };
+  }
+
+  let minStart = Infinity;
+  let maxStart = -Infinity;
+  for (const ev of events) {
+    if (ev.start_time < minStart) minStart = ev.start_time;
+    if (ev.start_time > maxStart) maxStart = ev.start_time;
+  }
+
+  const minDayIso = toLocalIsoDate(minStart);
+  const maxDayIso = toLocalIsoDate(maxStart);
+  const minDayStart = Math.floor(new Date(`${minDayIso}T00:00:00`).getTime() / 1000);
+  const maxDayEnd = Math.floor(new Date(`${maxDayIso}T23:59:59`).getTime() / 1000);
+
+  const before = Math.min(nowSec, maxDayEnd);
+  const rawAfter = Math.max(minDayStart, before - maxSpanSeconds);
+  return { after: Math.min(rawAfter, before), before };
 }
 
 /**

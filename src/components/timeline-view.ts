@@ -134,7 +134,7 @@ export class FdcTimelineView extends LitElement {
     }
 
     .timeline-row.selected .slot-pill {
-      background: rgba(138, 180, 248, 0.18);
+      background: var(--hffv-surface-active, rgba(138, 180, 248, 0.18));
       color: var(--hffv-accent, #8ab4f8);
       font-weight: 600;
     }
@@ -166,7 +166,7 @@ export class FdcTimelineView extends LitElement {
     }
 
     .timeline-row.selected .time {
-      color: #44474e;
+      color: var(--hffv-surface-active-muted, var(--hffv-text-muted, #9aa0a6));
     }
   `;
 

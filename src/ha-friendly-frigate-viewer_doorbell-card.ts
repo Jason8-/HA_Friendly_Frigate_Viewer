@@ -32,7 +32,9 @@ import type {
 import {
   clampPan,
   computeNextNewerWindowEnd,
+  computeRecordingWindowForEvents,
   computeZoomAt,
+  findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
   formatShortTime,
@@ -45,6 +47,33 @@ import {
 import { startWebRtcStream, type WebRtcSession } from './webrtc-player';
 
 const DEFAULT_LABELS = ['person', 'vehicle', 'car', 'package', 'dog', 'cat'];
+const WIDE_LAYOUT_BREAKPOINT_PX = 720;
+const DEFAULT_NON_FILL_HEIGHT = '680px';
+const SUBSCRIPTION_DEBOUNCE_MS = 1500;
+const ERROR_DISPLAY_DELAY_MS = 10000;
+const ERROR_RETRY_DELAY_MS = 2000;
+const LOCAL_EVENTS_CACHE_LIMIT = 30;
+const INFINITE_SCROLL_THRESHOLD_PX = 140;
+const WEBRTC_FALLBACK_TIMEOUT_MS = 4000;
+const SEARCH_DEBOUNCE_MS = 120;
+const GO2RTC_REFRESH_TTL_MS = 5 * 60 * 1000;
+const DOWNLOAD_BLOB_REVOKE_MS = 10000;
+const DOWNLOAD_STATUS_RESET_MS = 3000;
+const AI_STATUS_RESET_MS = 5000;
+
+interface PreparedEventDisplay {
+  dateIso: string;
+  dayHeader: string;
+  shortTime: string;
+  durationLabel: string;
+  thumbUrl: string;
+  searchText: string;
+  startTime: number;
+  endTime: number | null;
+  aiText: string;
+  subLabel: string;
+  instanceId: string;
+}
 
 const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
 console.info(
@@ -72,6 +101,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _showFilters = false;
   @state() private _showSearch = false;
   @state() private _searchFocused = false;
+  @state() private _searchInputValue = '';
   @state() private _searchQuery = '';
   @state() private _selectedLabel: string | null = null;
   @state() private _calendarOpen = false;
@@ -92,14 +122,16 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _isWide = false;
   @state() private _isZoomed = false;
   @state() private _clipPaused = false;
-  @state() private _clipCurrentTime = 0;
-  @state() private _clipDuration = 0;
-  @state() private _clipSeeking = false;
+  private _clipCurrentTime = 0;
+  private _clipDuration = 0;
+  private _clipSeeking = false;
   @state() private _isFullscreen = false;
   @state() private _pseudoFullscreen = false;
 
   @query('#live-video') private _liveVideoEl?: HTMLVideoElement;
   @query('#clip-video') private _clipVideoEl?: HTMLVideoElement;
+  @query('.clip-time') private _clipTimeEl?: HTMLElement;
+  @query('.clip-range') private _clipRangeEl?: HTMLInputElement;
   @query('.search-input') private _searchInputEl?: HTMLInputElement;
   @query('.video-stage') private _videoStageEl?: HTMLElement;
   @query('.video-zoom-layer') private _zoomLayerEl?: HTMLElement;
@@ -117,12 +149,19 @@ export class FrigateDoorbellCard extends LitElement {
   private _availableLabels: string[] = [...DEFAULT_LABELS];
   private _loadedUpperBound: number | null = null;
   private _feedTouchStartY: number | null = null;
+  private _eventDisplayCache = new Map<string, PreparedEventDisplay>();
+  private _displayCacheDayKey = '';
+  private _lastRecordingsKey = '';
+  private _liveStreamSeq = 0;
+  private _clipLoadSeq = 0;
+  private _lastGo2RtcInspectAt = 0;
 
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
   private _clipIdleTimer: number | null = null;
   private _subRefreshTimer: number | null = null;
   private _webrtcFallbackTimer: number | null = null;
+  private _searchDebounceTimer: number | null = null;
   private _managedTimers = new Set<number>();
   private _scrollRaf: number | null = null;
   private _zoomRaf: number | null = null;
@@ -271,6 +310,12 @@ export class FrigateDoorbellCard extends LitElement {
       this._hasNewerEvents = false;
       this._loadedUpperBound = null;
       this._feedTouchStartY = null;
+      this._eventDisplayCache.clear();
+      this._displayCacheDayKey = '';
+      this._lastRecordingsKey = '';
+      this._lastGo2RtcInspectAt = 0;
+      this._searchInputValue = '';
+      this._searchQuery = '';
       this._instanceId = null;
       this._initialLoading = true;
       this._initialized = false;
@@ -291,7 +336,7 @@ export class FrigateDoorbellCard extends LitElement {
       this.style.setProperty('--hffv-aspect', this._config.aspect_ratio);
     }
     if (this._config.fill_height === false) {
-      this.style.setProperty('--hffv-card-height', '680px');
+      this.style.setProperty('--hffv-card-height', DEFAULT_NON_FILL_HEIGHT);
     } else {
       this.style.removeProperty('--hffv-card-height');
     }
@@ -403,7 +448,7 @@ export class FrigateDoorbellCard extends LitElement {
     document.addEventListener('visibilitychange', this._onVisibilityChange);
     window.addEventListener('pagehide', this._onBackgrounded);
     document.addEventListener('fullscreenchange', this._onFullscreenChange);
-    this._isWide = this.clientWidth >= 720;
+    this._isWide = this.clientWidth >= WIDE_LAYOUT_BREAKPOINT_PX;
     if (typeof ResizeObserver !== 'undefined') {
       this._resizeObserver = new ResizeObserver((entries) => {
         const rect = entries[0]?.contentRect;
@@ -416,7 +461,7 @@ export class FrigateDoorbellCard extends LitElement {
         if (this._backgrounded && document.visibilityState === 'visible') {
           this._onForegrounded();
         }
-        const nextWide = w >= 720;
+        const nextWide = w >= WIDE_LAYOUT_BREAKPOINT_PX;
         if (nextWide !== this._isWide) {
           this._isWide = nextWide;
         }
@@ -477,6 +522,10 @@ export class FrigateDoorbellCard extends LitElement {
       window.clearTimeout(this._subRefreshTimer);
       this._subRefreshTimer = null;
     }
+    if (this._searchDebounceTimer !== null) {
+      window.clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
     for (const id of this._managedTimers) {
       window.clearTimeout(id);
     }
@@ -504,24 +553,69 @@ export class FrigateDoorbellCard extends LitElement {
     );
   }
 
+  private _getEventDisplay(ev: FrigateEvent, todayIso: string, now: Date): PreparedEventDisplay {
+    if (this._displayCacheDayKey !== todayIso) {
+      this._eventDisplayCache.clear();
+      this._displayCacheDayKey = todayIso;
+    }
+    const aiText = ev.data?.description ?? ev._aiDescription ?? '';
+    const subLabel = ev.sub_label ?? '';
+    const instanceId = this._instanceId ?? '';
+    const cached = this._eventDisplayCache.get(ev.id);
+    if (
+      cached &&
+      cached.startTime === ev.start_time &&
+      cached.endTime === (ev.end_time ?? null) &&
+      cached.aiText === aiText &&
+      cached.subLabel === subLabel &&
+      cached.instanceId === instanceId
+    ) {
+      return cached;
+    }
+    const entry: PreparedEventDisplay = {
+      dateIso: toLocalIsoDate(ev.start_time),
+      dayHeader: formatDayHeader(ev.start_time, now),
+      shortTime: formatShortTime(ev.start_time),
+      durationLabel: this._formatDuration(ev),
+      thumbUrl: instanceId ? getEventThumbnailUrl(this.hass, instanceId, ev.id) : '',
+      searchText: [ev.label, subLabel, aiText, ev.zones.join(' ')].join(' ').toLowerCase(),
+      startTime: ev.start_time,
+      endTime: ev.end_time ?? null,
+      aiText,
+      subLabel,
+      instanceId,
+    };
+    this._eventDisplayCache.set(ev.id, entry);
+    return entry;
+  }
+
+  private _setSearchInput(value: string, immediate = false): void {
+    this._searchInputValue = value;
+    if (this._searchDebounceTimer !== null) {
+      window.clearTimeout(this._searchDebounceTimer);
+      this._searchDebounceTimer = null;
+    }
+    if (immediate || !value) {
+      this._searchQuery = value;
+      return;
+    }
+    this._searchDebounceTimer = window.setTimeout(() => {
+      this._searchDebounceTimer = null;
+      this._searchQuery = this._searchInputValue;
+    }, SEARCH_DEBOUNCE_MS);
+  }
+
   private _recomputeFilteredEvents(): void {
     const q = this._searchQuery.trim().toLowerCase();
     if (!q) {
       this._filteredEvents = this._events;
       return;
     }
-    this._filteredEvents = this._events.filter((ev) => {
-      const haystack = [
-        ev.label,
-        ev.sub_label ?? '',
-        ev.data?.description ?? '',
-        ev._aiDescription ?? '',
-        ev.zones.join(' '),
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(q);
-    });
+    const now = new Date();
+    const todayIso = toLocalIsoDate(now.getTime() / 1000);
+    this._filteredEvents = this._events.filter((ev) =>
+      this._getEventDisplay(ev, todayIso, now).searchText.includes(q),
+    );
   }
 
   private _recomputeAvailableLabels(): void {
@@ -618,20 +712,22 @@ export class FrigateDoorbellCard extends LitElement {
       if (this.isConnected && document.visibilityState === 'visible') {
         if (!this._hasNewerEvents) {
           void this._mergeLatestEvents();
+          void this._loadSummary(true);
         } else {
-          void this._loadSummary();
+          void this._loadSummary(true);
         }
       }
-    }, 1500);
+    }, SUBSCRIPTION_DEBOUNCE_MS);
   }
 
-  private async _loadSummary(): Promise<void> {
+  private async _loadSummary(forceRefresh = false): Promise<void> {
     if (!this._instanceId) return;
     try {
       const summary = await fetchFrigateEventsSummary(
         this.hass,
         this._instanceId,
         this.hass.config?.time_zone,
+        forceRefresh,
       );
       const cameraName = this._getCameraName();
       const hasCameraField = summary.some((d) => typeof d.camera === 'string');
@@ -669,7 +765,7 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
-  private _scheduleError(msg: string, delayMs = 10000): void {
+  private _scheduleError(msg: string, delayMs = ERROR_DISPLAY_DELAY_MS): void {
     if (this._errorTimer !== null) return;
     this._errorTimer = window.setTimeout(() => {
       this._errorTimer = null;
@@ -681,12 +777,43 @@ export class FrigateDoorbellCard extends LitElement {
     if (this._selectedDate || this._selectedLabel || this._hasNewerEvents) return;
     try {
       const key = `hffv_events_${this._config.camera_entity}`;
-      const serialized = JSON.stringify(this._events.slice(0, 30));
+      const serialized = JSON.stringify(this._events.slice(0, LOCAL_EVENTS_CACHE_LIMIT));
       if (localStorage.getItem(key) !== serialized) {
         localStorage.setItem(key, serialized);
       }
     } catch {
       // Ignore storage quota errors
+    }
+  }
+
+  private async _loadRecordingsForLoadedRange(force = false): Promise<void> {
+    if (!this._instanceId || this._viewMode !== 'timeline') return;
+    const cameraName = this._getCameraName();
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { after, before } = computeRecordingWindowForEvents(
+      this._events,
+      this._selectedDate,
+      nowSec,
+    );
+    const key = `${this._instanceId}|${cameraName}|${Math.floor(after / 60)}|${Math.floor(before / 60)}`;
+    if (!force && key === this._lastRecordingsKey) return;
+    this._lastRecordingsKey = key;
+
+    try {
+      const recordings = await fetchFrigateRecordings(
+        this.hass,
+        this._instanceId,
+        cameraName,
+        after,
+        before,
+      );
+      if (this._instanceId && this._getCameraName() === cameraName) {
+        this._recordings = recordings;
+      }
+    } catch {
+      if (this._lastRecordingsKey === key) {
+        this._lastRecordingsKey = '';
+      }
     }
   }
 
@@ -700,10 +827,6 @@ export class FrigateDoorbellCard extends LitElement {
       const start = new Date(`${this._selectedDate}T00:00:00`);
       after = Math.floor(start.getTime() / 1000);
       before = after + 86400;
-    } else {
-      const now = Math.floor(Date.now() / 1000);
-      after = now - 86400;
-      before = now;
     }
 
     const labels = this._selectedLabel
@@ -712,17 +835,14 @@ export class FrigateDoorbellCard extends LitElement {
     const limit = this._config.max_events ?? 50;
 
     try {
-      const [events, recordings] = await Promise.all([
-        fetchFrigateEvents(this.hass, {
-          instanceId: this._instanceId,
-          camera: cameraName,
-          after: this._selectedDate ? after : undefined,
-          before: this._selectedDate ? before : undefined,
-          labels,
-          limit,
-        }),
-        fetchFrigateRecordings(this.hass, this._instanceId, cameraName, after, before),
-      ]);
+      const events = await fetchFrigateEvents(this.hass, {
+        instanceId: this._instanceId,
+        camera: cameraName,
+        after,
+        before,
+        labels,
+        limit,
+      });
 
       for (const ev of events) {
         const cached = this._aiCache.get(ev.id);
@@ -738,26 +858,28 @@ export class FrigateDoorbellCard extends LitElement {
           this._loadingNewer = false;
           this._hasNewerEvents = false;
           this._loadedUpperBound = null;
+          this._lastRecordingsKey = '';
+          this._eventDisplayCache.clear();
         }
       }
-      this._recordings = recordings;
       this._initialLoading = false;
       this._clearError();
       this._persistEventsCache();
       void this._prepopulateAiDescriptions();
+      void this._loadRecordingsForLoadedRange();
     } catch (err) {
       this._initialLoading = false;
       const msg =
         (err as { message?: string })?.message ??
         (typeof err === 'string' ? err : JSON.stringify(err));
-      this._scheduleError(`Failed to load Frigate events: ${msg}`, 10000);
+      this._scheduleError(`Failed to load Frigate events: ${msg}`, ERROR_DISPLAY_DELAY_MS);
       if (this._retryTimer === null && this.isConnected) {
         this._retryTimer = window.setTimeout(() => {
           this._retryTimer = null;
           if (this.isConnected && document.visibilityState === 'visible') {
             void this._loadEvents(preservePagination);
           }
-        }, 2000);
+        }, ERROR_RETRY_DELAY_MS);
       }
     }
   }
@@ -798,6 +920,7 @@ export class FrigateDoorbellCard extends LitElement {
       if (uniqueOlder.length > 0) {
         this._events = [...this._events, ...uniqueOlder];
         void this._prepopulateAiDescriptions();
+        void this._loadRecordingsForLoadedRange();
       }
       this._hasMoreEvents = older.length >= limit;
     } catch {
@@ -967,6 +1090,7 @@ export class FrigateDoorbellCard extends LitElement {
       }
 
       void this._prepopulateAiDescriptions();
+      void this._loadRecordingsForLoadedRange();
       if (!this._hasNewerEvents) {
         this._persistEventsCache();
       }
@@ -985,10 +1109,10 @@ export class FrigateDoorbellCard extends LitElement {
         this._updateScrollDateLabel(el);
       });
     }
-    if (el.scrollTop <= 140 && this._hasNewerEvents) {
+    if (el.scrollTop <= INFINITE_SCROLL_THRESHOLD_PX && this._hasNewerEvents) {
       void this._loadNewerEvents();
     }
-    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - INFINITE_SCROLL_THRESHOLD_PX) {
       void this._loadMoreEvents();
     }
   }
@@ -1041,13 +1165,19 @@ export class FrigateDoorbellCard extends LitElement {
 
     let topDay: string | null = null;
     let topIso: string | null = null;
-    for (const row of rows) {
-      const rect = row.getBoundingClientRect();
-      if (rect.height === 0) continue;
-      if (rect.bottom > containerTop) {
-        topDay = row.getAttribute('data-day');
-        topIso = row.getAttribute('data-date-iso');
-        break;
+    const startIdx = findFirstVisibleIndex(
+      rows.length,
+      (i) => rows[i].getBoundingClientRect().bottom > containerTop,
+    );
+    if (startIdx >= 0) {
+      for (let i = startIdx; i < rows.length; i++) {
+        const rect = rows[i].getBoundingClientRect();
+        if (rect.height === 0) continue;
+        if (rect.bottom > containerTop) {
+          topDay = rows[i].getAttribute('data-day');
+          topIso = rows[i].getAttribute('data-date-iso');
+          break;
+        }
       }
     }
 
@@ -1132,6 +1262,7 @@ export class FrigateDoorbellCard extends LitElement {
     if (this._hasNewerEvents && this._events.length > 0) {
       await this._loadNewerEvents();
     }
+    void this._loadRecordingsForLoadedRange();
   }
 
   /**
@@ -1188,7 +1319,22 @@ export class FrigateDoorbellCard extends LitElement {
       if (!this._webrtcConnected && this.isConnected) {
         this._useMjpegFallback = true;
       }
-    }, 4000);
+    }, WEBRTC_FALLBACK_TIMEOUT_MS);
+  }
+
+  private async _closeActiveWebRtcSession(): Promise<void> {
+    this._clearWebrtcFallbackTimer();
+    this._useMjpegFallback = false;
+    if (this._webrtc) {
+      await this._webrtc.close();
+      this._webrtc = null;
+    }
+    if (this._liveVideoEl) {
+      this._liveVideoEl.srcObject = null;
+    }
+    this._webrtcConnected = false;
+    this._twoWaySupported = false;
+    this._talking = false;
   }
 
   private async _ensureLiveStream(): Promise<void> {
@@ -1202,7 +1348,19 @@ export class FrigateDoorbellCard extends LitElement {
     ) {
       return;
     }
-    await this._teardownLiveStream();
+    const seq = ++this._liveStreamSeq;
+    await this._closeActiveWebRtcSession();
+    if (
+      seq !== this._liveStreamSeq ||
+      this._backgrounded ||
+      document.hidden ||
+      this._selectedEvent ||
+      this._selectedRecording ||
+      !this._liveVideoEl ||
+      !this.isConnected
+    ) {
+      return;
+    }
     this._webrtcConnected = false;
     this._useMjpegFallback = false;
     this._scheduleWebrtcFallback();
@@ -1232,6 +1390,8 @@ export class FrigateDoorbellCard extends LitElement {
 
         if (verifiedTwoWay === undefined) {
           const info = await inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName);
+          if (seq !== this._liveStreamSeq || !this.isConnected) return;
+          this._lastGo2RtcInspectAt = Date.now();
           streamName = info.streamName;
           verifiedTwoWay = info.supportsTwoWayAudio;
           try {
@@ -1240,21 +1400,29 @@ export class FrigateDoorbellCard extends LitElement {
             // Ignore storage errors
           }
         } else {
-          // Refresh go2rtc stream capabilities in background without delaying WebRTC startup
-          void inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName).then((info) => {
-            try {
-              localStorage.setItem(cacheKey, JSON.stringify(info));
-              localStorage.setItem(
-                `hffv_twoway_${this._config.camera_entity}`,
-                String(info.supportsTwoWayAudio),
-              );
-            } catch {
-              // Ignore storage errors
-            }
-            if (this._twoWaySupported !== info.supportsTwoWayAudio) {
-              this._twoWaySupported = info.supportsTwoWayAudio;
-            }
-          });
+          const nowMs = Date.now();
+          if (nowMs - this._lastGo2RtcInspectAt > GO2RTC_REFRESH_TTL_MS) {
+            this._lastGo2RtcInspectAt = nowMs;
+            // Refresh go2rtc stream capabilities in background without delaying WebRTC startup
+            void inspectGo2RtcTwoWayAudio(this.hass, this._instanceId, cameraName).then((info) => {
+              try {
+                localStorage.setItem(cacheKey, JSON.stringify(info));
+                localStorage.setItem(
+                  `hffv_twoway_${this._config.camera_entity}`,
+                  String(info.supportsTwoWayAudio),
+                );
+              } catch {
+                // Ignore storage errors
+              }
+              if (
+                seq === this._liveStreamSeq &&
+                this.isConnected &&
+                this._twoWaySupported !== info.supportsTwoWayAudio
+              ) {
+                this._twoWaySupported = info.supportsTwoWayAudio;
+              }
+            });
+          }
         }
       }
 
@@ -1264,12 +1432,13 @@ export class FrigateDoorbellCard extends LitElement {
         this._twoWaySupported = false;
       }
 
-      this._webrtc = await startWebRtcStream(
+      const session = await startWebRtcStream(
         this.hass,
         this._config.camera_entity,
         this._liveVideoEl,
         this._config.two_way_audio ?? true,
         (supported) => {
+          if (seq !== this._liveStreamSeq) return;
           this._twoWaySupported = supported;
           try {
             localStorage.setItem(
@@ -1284,13 +1453,27 @@ export class FrigateDoorbellCard extends LitElement {
         streamName,
         this._instanceId,
         verifiedTwoWay,
+        this._config.ice_servers,
       );
+      if (
+        seq !== this._liveStreamSeq ||
+        this._backgrounded ||
+        this._selectedEvent ||
+        this._selectedRecording ||
+        !this.isConnected
+      ) {
+        await session.close();
+        return;
+      }
+      this._webrtc = session;
       this._liveVideoEl.onloadeddata = () => {
+        if (seq !== this._liveStreamSeq) return;
         this._webrtcConnected = true;
         this._clearWebrtcFallbackTimer();
         this._useMjpegFallback = false;
       };
     } catch (err) {
+      if (seq !== this._liveStreamSeq) return;
       this._webrtcConnected = false;
       this._twoWaySupported = false;
       this._clearWebrtcFallbackTimer();
@@ -1300,18 +1483,8 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private async _teardownLiveStream(): Promise<void> {
-    this._clearWebrtcFallbackTimer();
-    this._useMjpegFallback = false;
-    if (this._webrtc) {
-      await this._webrtc.close();
-      this._webrtc = null;
-    }
-    if (this._liveVideoEl) {
-      this._liveVideoEl.srcObject = null;
-    }
-    this._webrtcConnected = false;
-    this._twoWaySupported = false;
-    this._talking = false;
+    this._liveStreamSeq += 1;
+    await this._closeActiveWebRtcSession();
   }
 
   private _clearClipIdleTimer(): void {
@@ -1334,7 +1507,27 @@ export class FrigateDoorbellCard extends LitElement {
     }, delaySec * 1000);
   }
 
-  private _teardownClipPlayer(): void {
+  private _syncClipControlsDom(currentTime: number, duration: number): void {
+    const safeCurrent = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
+    const safeDuration = Number.isFinite(duration) && duration >= 0 ? duration : 0;
+    this._clipCurrentTime = safeCurrent;
+    this._clipDuration = safeDuration;
+
+    if (this._clipTimeEl) {
+      this._clipTimeEl.textContent = `${formatClipClock(safeCurrent)} / ${formatClipClock(safeDuration)}`;
+    }
+    if (this._clipRangeEl) {
+      const maxStr = String(safeDuration > 0 ? safeDuration : 1);
+      if (this._clipRangeEl.max !== maxStr) {
+        this._clipRangeEl.max = maxStr;
+      }
+      if (!this._clipSeeking) {
+        this._clipRangeEl.value = String(safeCurrent);
+      }
+    }
+  }
+
+  private _destroyClipResources(): void {
     this._clearClipIdleTimer();
     if (this._hls) {
       this._hls.destroy();
@@ -1345,9 +1538,13 @@ export class FrigateDoorbellCard extends LitElement {
       this._clipBlobUrl = null;
     }
     this._clipPaused = false;
-    this._clipCurrentTime = 0;
-    this._clipDuration = 0;
     this._clipSeeking = false;
+    this._syncClipControlsDom(0, 0);
+  }
+
+  private _teardownClipPlayer(): void {
+    this._clipLoadSeq += 1;
+    this._destroyClipResources();
   }
 
   private async _resolvePlayableUrl(url: string): Promise<string> {
@@ -1359,11 +1556,16 @@ export class FrigateDoorbellCard extends LitElement {
     return url;
   }
 
-  private async _playAuthenticatedMp4(video: HTMLVideoElement, url: string): Promise<void> {
+  private async _playAuthenticatedMp4(
+    video: HTMLVideoElement,
+    url: string,
+    clipSeq: number,
+  ): Promise<void> {
     try {
       const parsed = new URL(url, window.location.origin);
       if (!parsed.searchParams.has('authSig') && parsed.pathname.startsWith('/api/')) {
         const signed = await signPath(this.hass, `${parsed.pathname}${parsed.search}`);
+        if (clipSeq !== this._clipLoadSeq || !this.isConnected) return;
         if (signed) {
           video.src = signed;
           video.load();
@@ -1376,39 +1578,44 @@ export class FrigateDoorbellCard extends LitElement {
       const resp = await fetch(url, {
         headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
       });
+      if (clipSeq !== this._clipLoadSeq || !this.isConnected) return;
       if (!resp.ok) {
         this._error = `Clip unavailable (HTTP ${resp.status}).`;
         return;
       }
       const blob = await resp.blob();
+      if (clipSeq !== this._clipLoadSeq || !this.isConnected) return;
       if (this._clipBlobUrl) URL.revokeObjectURL(this._clipBlobUrl);
       this._clipBlobUrl = URL.createObjectURL(blob);
       video.src = this._clipBlobUrl;
       video.load();
       await video.play().catch(() => {});
     } catch (err) {
+      if (clipSeq !== this._clipLoadSeq) return;
       this._error = `Failed to load clip: ${String(err)}`;
     }
   }
 
   private async _attachClipPlayer(url: string, mimeType = ''): Promise<void> {
+    const clipSeq = ++this._clipLoadSeq;
     await this.updateComplete;
+    if (clipSeq !== this._clipLoadSeq || !this.isConnected) return;
     const video = this._clipVideoEl;
     if (!video || !url) return;
 
-    this._teardownClipPlayer();
+    this._destroyClipResources();
     this._error = null;
     const isHls =
       url.includes('.m3u8') || mimeType.toLowerCase().includes('mpegurl');
-    const accessToken = this.hass?.auth?.data?.access_token;
 
     if (isHls && Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
         startFragPrefetch: true,
         xhrSetup: (xhr) => {
-          if (accessToken) {
-            xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+          const liveToken = this.hass?.auth?.data?.access_token;
+          if (liveToken) {
+            xhr.setRequestHeader('Authorization', `Bearer ${liveToken}`);
           }
         },
       });
@@ -1416,28 +1623,32 @@ export class FrigateDoorbellCard extends LitElement {
       hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        if (clipSeq !== this._clipLoadSeq) return;
         void video.play().catch(() => {});
       });
       hls.on(Hls.Events.ERROR, (_ev, data) => {
+        if (clipSeq !== this._clipLoadSeq) return;
         if (data.fatal) {
           console.warn('[ha-friendly-frigate-viewer] HLS fatal error:', data.type, data.details);
-          this._teardownClipPlayer();
+          this._destroyClipResources();
           if (this._selectedEvent && this._instanceId) {
             const mp4Fallback = this.hass.hassUrl(
               `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(this._selectedEvent.id)}/clip.mp4`,
             );
-            void this._playAuthenticatedMp4(video, mp4Fallback);
+            void this._playAuthenticatedMp4(video, mp4Fallback, clipSeq);
           } else {
             this._error = `Playback error: ${data.details}`;
           }
         }
       });
     } else if (isHls && video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = await this._resolvePlayableUrl(url);
+      const resolvedUrl = await this._resolvePlayableUrl(url);
+      if (clipSeq !== this._clipLoadSeq || !this.isConnected) return;
+      video.src = resolvedUrl;
       video.load();
       void video.play().catch(() => {});
     } else if (url.includes('/clip.mp4')) {
-      await this._playAuthenticatedMp4(video, url);
+      await this._playAuthenticatedMp4(video, url, clipSeq);
     } else {
       video.src = url;
       video.load();
@@ -1665,9 +1876,12 @@ export class FrigateDoorbellCard extends LitElement {
   private _onClipTimeUpdate(): void {
     const video = this._clipVideoEl;
     if (!video || this._clipSeeking) return;
-    this._clipCurrentTime = Number.isFinite(video.currentTime) ? video.currentTime : 0;
-    this._clipDuration = Number.isFinite(video.duration) ? video.duration : 0;
-    this._clipPaused = video.paused;
+    const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+    const duration = Number.isFinite(video.duration) ? video.duration : 0;
+    this._syncClipControlsDom(current, duration);
+    if (video.paused !== this._clipPaused) {
+      this._clipPaused = video.paused;
+    }
   }
 
   private _toggleClipPlay(): void {
@@ -1686,6 +1900,9 @@ export class FrigateDoorbellCard extends LitElement {
     const val = Number(input.value);
     this._clipSeeking = true;
     this._clipCurrentTime = val;
+    if (this._clipTimeEl) {
+      this._clipTimeEl.textContent = `${formatClipClock(val)} / ${formatClipClock(this._clipDuration)}`;
+    }
     if (this._clipVideoEl && Number.isFinite(val)) {
       this._clipVideoEl.currentTime = val;
     }
@@ -1697,10 +1914,21 @@ export class FrigateDoorbellCard extends LitElement {
 
   private async _setTalking(enabled: boolean): Promise<void> {
     if (!this._webrtc) return;
-    const ok = await this._webrtc.setTalkEnabled(enabled);
-    this._talking = ok;
-    if (ok && this._muted) {
-      this._muted = false;
+    try {
+      const ok = await this._webrtc.setTalkEnabled(enabled);
+      this._talking = ok;
+      if (ok && this._muted) {
+        this._muted = false;
+      }
+    } catch (err) {
+      console.warn('[ha-friendly-frigate-viewer] Microphone access failed:', err);
+      this._talking = false;
+      this._error = 'Microphone unavailable or permission denied.';
+      this._setManagedTimeout(() => {
+        if (this._error === 'Microphone unavailable or permission denied.') {
+          this._error = null;
+        }
+      }, AI_STATUS_RESET_MS);
     }
   }
 
@@ -1818,7 +2046,7 @@ export class FrigateDoorbellCard extends LitElement {
         const blob = await resp.blob();
         const blobUrl = URL.createObjectURL(blob);
         this._triggerBrowserDownload(blobUrl, filename);
-        this._setManagedTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+        this._setManagedTimeout(() => URL.revokeObjectURL(blobUrl), DOWNLOAD_BLOB_REVOKE_MS);
         this._downloadStatus = 'success';
       }
     } catch (err) {
@@ -1829,7 +2057,7 @@ export class FrigateDoorbellCard extends LitElement {
 
     this._setManagedTimeout(() => {
       this._downloadStatus = 'idle';
-    }, 3000);
+    }, DOWNLOAD_STATUS_RESET_MS);
   }
 
   private async _describeEvent(event: FrigateEvent, force = false): Promise<void> {
@@ -1865,7 +2093,7 @@ export class FrigateDoorbellCard extends LitElement {
       const next = { ...this._aiStatus };
       delete next[event.id];
       this._aiStatus = next;
-    }, 5000);
+    }, AI_STATUS_RESET_MS);
   }
 
   private _activeCalendarDate(): string {
@@ -1899,23 +2127,23 @@ export class FrigateDoorbellCard extends LitElement {
     }
 
     const now = new Date();
+    const todayIso = toLocalIsoDate(now.getTime() / 1000);
     let lastGroup = '';
 
     return repeat(
       events,
       (ev) => ev.id,
       (ev) => {
-        const group = formatDayHeader(ev.start_time, now);
-        const dateIso = toLocalIsoDate(ev.start_time);
+        const meta = this._getEventDisplay(ev, todayIso, now);
+        const group = meta.dayHeader;
+        const dateIso = meta.dateIso;
         const showHeader = group !== lastGroup;
         lastGroup = group;
 
         const isSelected = this._selectedEvent?.id === ev.id;
-        const timeStr = formatShortTime(ev.start_time);
-        const thumbUrl = this._instanceId
-          ? getEventThumbnailUrl(this.hass, this._instanceId, ev.id)
-          : '';
-        const aiText = ev.data?.description ?? ev._aiDescription;
+        const timeStr = meta.shortTime;
+        const thumbUrl = meta.thumbUrl;
+        const aiText = meta.aiText;
 
         return html`
           ${showHeader ? html`<div class="day-header" data-date-iso=${dateIso}>${group}</div>` : null}
@@ -1934,9 +2162,9 @@ export class FrigateDoorbellCard extends LitElement {
               decoding="async"
             />
             <div class="event-meta">
-              <div class="event-title">${ev.label}${ev.sub_label ? ` · ${ev.sub_label}` : ''}</div>
+              <div class="event-title">${ev.label}${meta.subLabel ? ` · ${meta.subLabel}` : ''}</div>
               ${aiText ? html`<div class="event-ai">${aiText}</div>` : null}
-              <div class="event-sub">${timeStr} · ${this._formatDuration(ev)}</div>
+              <div class="event-sub">${timeStr} · ${meta.durationLabel}</div>
             </div>
             ${isSelected
               ? html`
@@ -2197,7 +2425,7 @@ export class FrigateDoorbellCard extends LitElement {
                   if (this._showSearch) {
                     void this.updateComplete.then(() => this._searchInputEl?.focus());
                   } else {
-                    this._searchQuery = '';
+                    this._setSearchInput('', true);
                   }
                 }}
               >
@@ -2215,8 +2443,12 @@ export class FrigateDoorbellCard extends LitElement {
               <button
                 class="tool-btn"
                 title="Toggle timeline / list view"
-                @click=${() =>
-                  (this._viewMode = this._viewMode === 'list' ? 'timeline' : 'list')}
+                @click=${() => {
+                  this._viewMode = this._viewMode === 'list' ? 'timeline' : 'list';
+                  if (this._viewMode === 'timeline') {
+                    void this._loadRecordingsForLoadedRange();
+                  }
+                }}
               >
                 <ha-icon
                   icon=${this._viewMode === 'list' ? 'mdi:timeline-text-outline' : 'mdi:view-list'}
@@ -2237,7 +2469,7 @@ export class FrigateDoorbellCard extends LitElement {
                     class="search-input"
                     type="text"
                     placeholder="Search by description or name…"
-                    .value=${this._searchQuery}
+                    .value=${this._searchInputValue}
                     @focus=${() => (this._searchFocused = true)}
                     @blur=${() => {
                       this._setManagedTimeout(() => {
@@ -2245,15 +2477,15 @@ export class FrigateDoorbellCard extends LitElement {
                       }, 150);
                     }}
                     @input=${(e: Event) => {
-                      this._searchQuery = (e.target as HTMLInputElement).value;
+                      this._setSearchInput((e.target as HTMLInputElement).value);
                     }}
                   />
-                  ${this._searchQuery
+                  ${this._searchInputValue
                     ? html`
                         <button
                           class="search-clear-btn"
                           title="Clear search"
-                          @click=${() => (this._searchQuery = '')}
+                          @click=${() => this._setSearchInput('', true)}
                         >
                           <ha-icon icon="mdi:close" style="--mdc-icon-size: 18px;"></ha-icon>
                         </button>

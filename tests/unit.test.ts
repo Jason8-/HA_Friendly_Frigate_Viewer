@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   inferFrigateCameraName,
+  orderGo2RtcEndpoints,
   parseWsArray,
   producerHasTwoWayAudio,
 } from '../src/frigate-api.ts';
@@ -10,7 +11,9 @@ import {
   buildTimelineItems,
   clampPan,
   computeNextNewerWindowEnd,
+  computeRecordingWindowForEvents,
   computeZoomAt,
+  findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
   getMinYearMonth,
@@ -106,6 +109,22 @@ test('inferFrigateCameraName prefers HA attribute and strips stream suffixes', (
   );
   assert.equal(inferFrigateCameraName('camera.driveway_fluent'), 'driveway');
   assert.equal(inferFrigateCameraName('camera.porch_sub'), 'porch');
+  assert.equal(inferFrigateCameraName('camera.backyard_ext'), 'backyard');
+  assert.equal(inferFrigateCameraName('camera.doorbell_live'), 'doorbell');
+  assert.equal(inferFrigateCameraName('camera.gate_low'), 'gate');
+  assert.equal(inferFrigateCameraName('camera.garage_high'), 'garage');
+});
+
+test('orderGo2RtcEndpoints prioritizes valid cached suffix and falls back safely', () => {
+  assert.deepEqual(orderGo2RtcEndpoints(null), ['go2rtc/api/streams', 'go2rtc/streams']);
+  assert.deepEqual(orderGo2RtcEndpoints('go2rtc/streams'), [
+    'go2rtc/streams',
+    'go2rtc/api/streams',
+  ]);
+  assert.deepEqual(orderGo2RtcEndpoints('invalid/path'), [
+    'go2rtc/api/streams',
+    'go2rtc/streams',
+  ]);
 });
 
 test('buildTimelineItems generates slots even with zero events and handles large recording arrays without stack overflow', () => {
@@ -214,8 +233,12 @@ test('computeNextNewerWindowEnd advances through activeDays and clamps to nowSec
   const dec12Noon = Math.floor(new Date('2026-12-12T12:00:00').getTime() / 1000);
   const activeDays = ['2026-12-12', '2026-12-08', '2026-12-05'];
 
-  // Jumps over empty Dec 06-07 directly to earliest active day after Dec 05 (Dec 08)
+  // Jumps over empty Dec 06-07 directly to earliest active day after Dec 05 (Dec 08) regardless of order
   assert.equal(computeNextNewerWindowEnd(dec05End, activeDays, dec12Noon), dec08End);
+  assert.equal(
+    computeNextNewerWindowEnd(dec05End, ['2026-12-05', '2026-12-12', '2026-12-08'], dec12Noon),
+    dec08End,
+  );
 
   // Intraday cursor after binary bisect stays on Dec 08 up to Dec 08 end-of-day
   const dec08Morning = Math.floor(new Date('2026-12-08T09:00:00').getTime() / 1000);
@@ -246,4 +269,39 @@ test('prependNewerEvents deduplicates and prepends newest-first above existing e
     ['e4', 'e3', 'e2', 'e1'],
   );
   assert.deepEqual(prependNewerEvents(existing, []).map((e) => e.id), ['e2', 'e1']);
+});
+
+test('findFirstVisibleIndex binary-searches visibility boundaries accurately', () => {
+  assert.equal(findFirstVisibleIndex(0, () => true), -1);
+  assert.equal(findFirstVisibleIndex(5, () => false), -1);
+  assert.equal(findFirstVisibleIndex(5, () => true), 0);
+  assert.equal(findFirstVisibleIndex(1, (i) => i >= 0), 0);
+  const tops = [10, 40, 80, 120, 180, 250];
+  assert.equal(
+    findFirstVisibleIndex(tops.length, (i) => tops[i] > 100),
+    3,
+  );
+});
+
+test('computeRecordingWindowForEvents derives day, span-clamped, and fallback windows', () => {
+  const nowSec = Math.floor(new Date('2026-12-12T18:00:00').getTime() / 1000);
+  const explicitDay = computeRecordingWindowForEvents([], '2026-12-08', nowSec);
+  const dec08Start = Math.floor(new Date('2026-12-08T00:00:00').getTime() / 1000);
+  assert.deepEqual(explicitDay, { after: dec08Start, before: dec08Start + 86400 });
+
+  assert.deepEqual(computeRecordingWindowForEvents([], '', nowSec), {
+    after: nowSec - 86400,
+    before: nowSec,
+  });
+
+  const oldTs = Math.floor(new Date('2026-11-01T10:00:00').getTime() / 1000);
+  const newTs = Math.floor(new Date('2026-12-12T14:00:00').getTime() / 1000);
+  const spanned = computeRecordingWindowForEvents(
+    [makeEvent('new', newTs), makeEvent('old', oldTs)],
+    '',
+    nowSec,
+    7 * 86400,
+  );
+  assert.equal(spanned.before, nowSec);
+  assert.equal(spanned.after, nowSec - 7 * 86400);
 });

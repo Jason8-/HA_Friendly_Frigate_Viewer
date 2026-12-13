@@ -23,7 +23,10 @@ blueprint:
             - camera
     notify_devices:
       name: Phones to Notify
-      description: Select one or more Home Assistant Companion App phones to alert.
+      description: >
+        Select one or more Home Assistant Companion App phones to alert. Devices map to
+        notify.mobile_app_<device_name_slug>; if a phone was renamed after onboarding, ensure its
+        entity/device name still matches its mobile_app notify target.
       selector:
         device:
           integration: mobile_app
@@ -90,6 +93,7 @@ actions:
       for_each: "{{ devices }}"
       sequence:
         - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+          continue_on_error: true
           data:
             title: "{{ alert_title }}"
             message: "{{ alert_message }}"

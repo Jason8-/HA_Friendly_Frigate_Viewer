@@ -54,7 +54,16 @@ export function inferFrigateCameraName(cameraEntity: string, hass?: HomeAssistan
     return attrName;
   }
   const objectId = cameraEntity.includes('.') ? cameraEntity.split('.')[1] : cameraEntity;
-  return objectId.replace(/_(fluent|sub|main|hd|sd)$/i, '');
+  return objectId.replace(/_(fluent|sub|main|hd|sd|ext|low|high|live)$/i, '');
+}
+
+export const GO2RTC_STREAMS_ENDPOINTS = ['go2rtc/api/streams', 'go2rtc/streams'] as const;
+
+export function orderGo2RtcEndpoints(cached?: string | null): string[] {
+  if (cached && (GO2RTC_STREAMS_ENDPOINTS as readonly string[]).includes(cached)) {
+    return [cached, ...GO2RTC_STREAMS_ENDPOINTS.filter((ep) => ep !== cached)];
+  }
+  return [...GO2RTC_STREAMS_ENDPOINTS];
 }
 
 export interface Go2RtcStreamInfo {
@@ -92,24 +101,39 @@ export async function inspectGo2RtcTwoWayAudio(
   try {
     const accessToken = hass?.auth?.data?.access_token;
     const headers = accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined;
-    let streams: Record<string, { producers?: Go2RtcProducer[] }> | null = null;
-
+    const epCacheKey = `hffv_go2rtc_ep_${instanceId}`;
+    let cachedEndpoint: string | null = null;
     try {
-      streams = await Promise.any(
-        ['go2rtc/api/streams', 'go2rtc/streams'].map(async (suffix) => {
-          const url = hass.hassUrl(
-            `/api/frigate/${encodeURIComponent(instanceId)}/${suffix}`,
-          );
-          const resp = await fetch(url, { headers });
-          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-          return (await resp.json()) as Record<
-            string,
-            { producers?: Go2RtcProducer[] }
-          >;
-        }),
-      );
+      if (typeof localStorage !== 'undefined') {
+        cachedEndpoint = localStorage.getItem(epCacheKey);
+      }
     } catch {
-      streams = null;
+      // Ignore storage errors
+    }
+
+    let streams: Record<string, { producers?: Go2RtcProducer[] }> | null = null;
+    for (const suffix of orderGo2RtcEndpoints(cachedEndpoint)) {
+      try {
+        const url = hass.hassUrl(
+          `/api/frigate/${encodeURIComponent(instanceId)}/${suffix}`,
+        );
+        const resp = await fetch(url, { headers });
+        if (!resp.ok) continue;
+        streams = (await resp.json()) as Record<
+          string,
+          { producers?: Go2RtcProducer[] }
+        >;
+        try {
+          if (typeof localStorage !== 'undefined' && cachedEndpoint !== suffix) {
+            localStorage.setItem(epCacheKey, suffix);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+        break;
+      } catch {
+        // Try next candidate endpoint
+      }
     }
 
     if (!streams) {
@@ -191,14 +215,30 @@ export async function fetchFrigateEvents(
   return parseWsArray<FrigateEvent>(result);
 }
 
+const SUMMARY_CACHE_TTL_MS = 60_000;
+const summaryCache = new Map<
+  string,
+  { expiresAt: number; promise: Promise<FrigateEventSummaryDay[]> }
+>();
+
 /**
- * Fetch per-day event counts for the calendar view.
+ * Fetch per-day event counts for the calendar view (coalesced and cached for 60s).
  */
 export async function fetchFrigateEventsSummary(
   hass: HomeAssistant,
   instanceId: string,
   timezone?: string,
+  forceRefresh = false,
 ): Promise<FrigateEventSummaryDay[]> {
+  const key = `${instanceId}|${timezone ?? ''}`;
+  const now = Date.now();
+  if (!forceRefresh) {
+    const cached = summaryCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      return cached.promise;
+    }
+  }
+
   const payload: Record<string, unknown> = {
     type: 'frigate/events/summary',
     instance_id: instanceId,
@@ -206,8 +246,19 @@ export async function fetchFrigateEventsSummary(
   };
   if (timezone) payload.timezone = timezone;
 
-  const result = await hass.callWS<unknown>(payload);
-  return parseWsArray<FrigateEventSummaryDay>(result);
+  const promise = hass
+    .callWS<unknown>(payload)
+    .then((result) => parseWsArray<FrigateEventSummaryDay>(result))
+    .catch((err) => {
+      const current = summaryCache.get(key);
+      if (current?.promise === promise) {
+        summaryCache.delete(key);
+      }
+      throw err;
+    });
+
+  summaryCache.set(key, { expiresAt: now + SUMMARY_CACHE_TTL_MS, promise });
+  return promise;
 }
 
 /**

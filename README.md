@@ -57,6 +57,7 @@ Select your doorbell `binary_sensor` or `event` entity, Frigate `camera`, phone 
 | `aspect_ratio` | `string` | `'4 / 3'` | Video container aspect ratio CSS value (e.g. `'16 / 9'`) |
 | `live_player` | `'webrtc' \| 'ha_stream'` | `'webrtc'` | Live video player mode |
 | `go2rtc_url` | `string` | — | Optional direct `go2rtc` HTTP(S) base URL for WebRTC |
+| `ice_servers` | `RTCIceServer[]` | Auto / STUN fallback | Optional custom WebRTC STUN/TURN servers (YAML) |
 | `two_way_audio` | `boolean` | `true` | Enable WebRTC microphone `Talk` button when supported |
 | `talk_mode` | `'toggle' \| 'hold'` | `'toggle'` | Tap-to-toggle or press-and-hold to talk |
 | `default_muted` | `boolean` | `true` | Start live feed muted |

@@ -9,13 +9,15 @@ export const cardStyles = css`
     --hffv-pane-width: 390px;
     --hffv-bg: var(--ha-card-background, var(--card-background-color, #121316));
     --hffv-surface: var(--secondary-background-color, #1e2025);
-    --hffv-surface-active: #d3d5da;
-    --hffv-surface-active-text: #121316;
+    --hffv-surface-active: rgba(138, 180, 248, 0.22);
+    --hffv-surface-active: color-mix(in srgb, var(--hffv-accent) 22%, var(--hffv-surface));
+    --hffv-surface-active-text: var(--hffv-text);
+    --hffv-surface-active-muted: var(--hffv-text-muted);
     --hffv-text: var(--primary-text-color, #f1f3f4);
     --hffv-text-muted: var(--secondary-text-color, #9aa0a6);
     --hffv-accent: var(--primary-color, #8ab4f8);
-    --hffv-live-green: #34a853;
-    --hffv-danger: #ea4335;
+    --hffv-live-green: var(--success-color, #34a853);
+    --hffv-danger: var(--error-color, #ea4335);
     --hffv-pill-bg: rgba(20, 22, 26, 0.72);
     --hffv-radius: 16px;
     font-family: var(--ha-font-family-body, Roboto, system-ui, -apple-system, sans-serif);
@@ -397,7 +399,7 @@ export const cardStyles = css`
   }
 
   .event-card.selected .event-sub {
-    color: #44474e;
+    color: var(--hffv-surface-active-muted, var(--hffv-text-muted));
   }
 
   .event-more-btn {
@@ -406,8 +408,8 @@ export const cardStyles = css`
     padding: 0;
     border-radius: 50%;
     border: none;
-    background: #fff;
-    color: #121316;
+    background: var(--hffv-bg);
+    color: var(--hffv-text);
     display: grid;
     place-items: center;
     cursor: pointer;
@@ -460,8 +462,8 @@ export const cardStyles = css`
     padding: 0 20px;
     border-radius: 999px;
     border: none;
-    background: #f1f3f4;
-    color: #121316;
+    background: var(--primary-text-color, #f1f3f4);
+    color: var(--hffv-bg, #121316);
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
@@ -484,7 +486,8 @@ export const cardStyles = css`
 
   .banner-error {
     background: rgba(234, 67, 53, 0.18);
-    color: #f6aea9;
+    background: color-mix(in srgb, var(--hffv-danger) 18%, transparent);
+    color: var(--hffv-danger);
     padding: 8px 14px;
     font-size: 12px;
     text-align: center;

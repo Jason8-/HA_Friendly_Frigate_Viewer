@@ -11,6 +11,7 @@ export interface WebRtcSession {
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.home-assistant.io:3478' }];
 const BASE_PROXY_ROUTES = ['webrtc/api/ws', 'go2rtc/ws/api/ws', 'go2rtc/ws/ws'] as const;
+const WS_ROUTE_TIMEOUT_MS = 2500;
 
 /**
  * Inspect the remote SDP answer to see if the camera/go2rtc accepted
@@ -31,7 +32,14 @@ export function sdpAnswerAcceptsAudio(sdp: string): boolean {
  * Fetch WebRTC client ICE servers (including HA Cloud TURN or user-configured servers)
  * via Home Assistant's `camera/webrtc/get_client_config`, falling back safely.
  */
-async function fetchHaIceServers(hass: HomeAssistant, entityId: string): Promise<RTCIceServer[]> {
+async function fetchHaIceServers(
+  hass: HomeAssistant,
+  entityId: string,
+  customIceServers?: RTCIceServer[],
+): Promise<RTCIceServer[]> {
+  if (customIceServers && customIceServers.length > 0) {
+    return customIceServers;
+  }
   try {
     const res = await hass.callWS<{
       configuration?: { iceServers?: RTCIceServer[] };
@@ -69,8 +77,9 @@ export async function startWebRtcStream(
   streamName?: string,
   instanceId?: string | null,
   go2rtcVerifiedTwoWay?: boolean,
+  customIceServers?: RTCIceServer[],
 ): Promise<WebRtcSession> {
-  const iceServers = await fetchHaIceServers(hass, entityId);
+  const iceServers = await fetchHaIceServers(hass, entityId, customIceServers);
 
   // Reuse a single MediaStream so adding audio + video tracks doesn't reset video playback
   const remoteStream = new MediaStream();
@@ -132,6 +141,14 @@ export async function startWebRtcStream(
   let answered = false;
   let closed = false;
   let fallbackStarted = false;
+  let activeRouteTimer: number | null = null;
+
+  const clearActiveRouteTimer = () => {
+    if (activeRouteTimer !== null) {
+      window.clearTimeout(activeRouteTimer);
+      activeRouteTimer = null;
+    }
+  };
 
   const startHaNativeWebRtc = async () => {
     if (fallbackStarted || closed) return;
@@ -286,11 +303,32 @@ export async function startWebRtcStream(
     let remoteDescSet = false;
     const queuedRemoteCandidates: string[] = [];
 
+    let advanced = false;
+    const tryNext = () => {
+      if (answered || closed || advanced) return;
+      advanced = true;
+      clearActiveRouteTimer();
+      if (ws) {
+        ws.close();
+        ws = null;
+      }
+      void connectWsAt(index + 1);
+    };
+
+    clearActiveRouteTimer();
+    activeRouteTimer = window.setTimeout(() => tryNext(), WS_ROUTE_TIMEOUT_MS);
+
     ws.onmessage = async (event) => {
       if (closed || activePc !== pc) return;
-      const msg = JSON.parse(String(event.data)) as { type: string; value?: string };
+      let msg: { type: string; value?: string };
+      try {
+        msg = JSON.parse(String(event.data)) as { type: string; value?: string };
+      } catch {
+        return;
+      }
       if (msg.type === 'webrtc/answer' && msg.value) {
         answered = true;
+        clearActiveRouteTimer();
         if (instanceId && target.proxyRoute) {
           try {
             localStorage.setItem(`hffv_webrtc_route_${instanceId}`, target.proxyRoute);
@@ -324,16 +362,6 @@ export async function startWebRtcStream(
       }
     };
 
-    let advanced = false;
-    const tryNext = () => {
-      if (answered || closed || advanced) return;
-      advanced = true;
-      if (ws) {
-        ws.close();
-        ws = null;
-      }
-      void connectWsAt(index + 1);
-    };
     ws.onerror = tryNext;
     ws.onclose = tryNext;
   };
@@ -383,6 +411,7 @@ export async function startWebRtcStream(
 
   const close = async () => {
     closed = true;
+    clearActiveRouteTimer();
     if (localAudioTrack) {
       localAudioTrack.stop();
       localAudioTrack = null;

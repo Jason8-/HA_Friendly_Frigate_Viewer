@@ -250,6 +250,7 @@ export class FdcTimelineView extends LitElement {
                 class="timeline-row ${isSelected ? 'selected' : ''}"
                 data-day=${dayLabel}
                 data-date-iso=${dateIso}
+                data-event-id=${ev.id}
                 @click=${() => this._selectEvent(ev)}
               >
                 <div class="hour-label">${showHour ? `– ${hourStr}` : ''}</div>

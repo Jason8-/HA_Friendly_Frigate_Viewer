@@ -9,12 +9,14 @@ import type { FrigateEvent, FrigateRecordingSegment } from '../src/types.ts';
 import {
   buildTimelineItems,
   clampPan,
+  computeNextNewerWindowEnd,
   computeZoomAt,
   formatClipClock,
   formatDayHeader,
   getMinYearMonth,
   mergeLatestEvents,
   parseEventSubscriptionPayload,
+  prependNewerEvents,
   toLocalIsoDate,
 } from '../src/utils.ts';
 import { sdpAnswerAcceptsAudio } from '../src/webrtc-player.ts';
@@ -204,4 +206,44 @@ test('date and clip clock formatting helpers produce consistent local outputs', 
   assert.equal(formatClipClock(0), '0:00');
   assert.equal(formatClipClock(65), '1:05');
   assert.equal(formatClipClock(Number.NaN), '0:00');
+});
+
+test('computeNextNewerWindowEnd advances through activeDays and clamps to nowSec', () => {
+  const dec05End = Math.floor(new Date('2026-12-05T23:59:59').getTime() / 1000);
+  const dec08End = Math.floor(new Date('2026-12-08T23:59:59').getTime() / 1000);
+  const dec12Noon = Math.floor(new Date('2026-12-12T12:00:00').getTime() / 1000);
+  const activeDays = ['2026-12-12', '2026-12-08', '2026-12-05'];
+
+  // Jumps over empty Dec 06-07 directly to earliest active day after Dec 05 (Dec 08)
+  assert.equal(computeNextNewerWindowEnd(dec05End, activeDays, dec12Noon), dec08End);
+
+  // Intraday cursor after binary bisect stays on Dec 08 up to Dec 08 end-of-day
+  const dec08Morning = Math.floor(new Date('2026-12-08T09:00:00').getTime() / 1000);
+  assert.equal(computeNextNewerWindowEnd(dec08Morning, activeDays, dec12Noon), dec08End);
+
+  // When next active day is Today, clamps to nowSec
+  assert.equal(computeNextNewerWindowEnd(dec08End + 1, activeDays, dec12Noon), dec12Noon);
+
+  // When no remaining active days exist after cursor, reaches nowSec
+  const dec10End = Math.floor(new Date('2026-12-10T23:59:59').getTime() / 1000);
+  assert.equal(computeNextNewerWindowEnd(dec10End, ['2026-12-05'], dec12Noon), dec12Noon);
+
+  // When activeDays is empty, steps by 1 day capped at nowSec
+  assert.equal(computeNextNewerWindowEnd(dec05End, [], dec12Noon), dec05End + 86400);
+});
+
+test('prependNewerEvents deduplicates and prepends newest-first above existing events', () => {
+  const existing = [makeEvent('e2', 200), makeEvent('e1', 100)];
+  const newerBatch = [
+    makeEvent('e3', 300),
+    makeEvent('e2', 200), // duplicate of existing
+    makeEvent('e4', 400), // unsorted order
+    makeEvent('e4', 400), // duplicate within newerBatch
+  ];
+  const combined = prependNewerEvents(existing, newerBatch);
+  assert.deepEqual(
+    combined.map((e) => e.id),
+    ['e4', 'e3', 'e2', 'e1'],
+  );
+  assert.deepEqual(prependNewerEvents(existing, []).map((e) => e.id), ['e2', 'e1']);
 });

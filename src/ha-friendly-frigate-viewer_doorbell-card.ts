@@ -31,12 +31,14 @@ import type {
 } from './types';
 import {
   clampPan,
+  computeNextNewerWindowEnd,
   computeZoomAt,
   formatClipClock,
   formatDayHeader,
   formatShortTime,
   mergeLatestEvents,
   parseEventSubscriptionPayload,
+  prependNewerEvents,
   toLocalIsoDate,
   type RecordingSlot,
 } from './utils';
@@ -84,6 +86,8 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _twoWaySupported = false;
   @state() private _loadingMore = false;
   @state() private _hasMoreEvents = true;
+  @state() private _loadingNewer = false;
+  @state() private _hasNewerEvents = false;
   @state() private _initialLoading = true;
   @state() private _isWide = false;
   @state() private _isZoomed = false;
@@ -111,6 +115,8 @@ export class FrigateDoorbellCard extends LitElement {
   private _lastCameraState: HassEntity | undefined;
   private _filteredEvents: FrigateEvent[] = [];
   private _availableLabels: string[] = [...DEFAULT_LABELS];
+  private _loadedUpperBound: number | null = null;
+  private _feedTouchStartY: number | null = null;
 
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
@@ -154,7 +160,11 @@ export class FrigateDoorbellCard extends LitElement {
     if (this.clientWidth === 0 && this.clientHeight === 0) return;
     this._backgrounded = false;
     if (this._initialized && this._instanceId) {
-      void this._mergeLatestEvents();
+      if (!this._hasNewerEvents) {
+        void this._mergeLatestEvents();
+      } else {
+        void this._loadSummary();
+      }
       if (this._selectedEvent === null && this._selectedRecording === null) {
         void this._ensureLiveStream();
       }
@@ -257,6 +267,10 @@ export class FrigateDoorbellCard extends LitElement {
       this._aiCache.clear();
       this._aiStatus = {};
       this._twoWaySupported = false;
+      this._loadingNewer = false;
+      this._hasNewerEvents = false;
+      this._loadedUpperBound = null;
+      this._feedTouchStartY = null;
       this._instanceId = null;
       this._initialLoading = true;
       this._initialized = false;
@@ -413,7 +427,9 @@ export class FrigateDoorbellCard extends LitElement {
       this._backgrounded = false;
       this._switchToLive();
       void this._ensureLiveStream();
-      void this._mergeLatestEvents();
+      if (!this._hasNewerEvents) {
+        void this._mergeLatestEvents();
+      }
     }
   }
 
@@ -600,7 +616,11 @@ export class FrigateDoorbellCard extends LitElement {
     this._subRefreshTimer = window.setTimeout(() => {
       this._subRefreshTimer = null;
       if (this.isConnected && document.visibilityState === 'visible') {
-        void this._mergeLatestEvents();
+        if (!this._hasNewerEvents) {
+          void this._mergeLatestEvents();
+        } else {
+          void this._loadSummary();
+        }
       }
     }, 1500);
   }
@@ -658,7 +678,7 @@ export class FrigateDoorbellCard extends LitElement {
   }
 
   private _persistEventsCache(): void {
-    if (this._selectedDate || this._selectedLabel) return;
+    if (this._selectedDate || this._selectedLabel || this._hasNewerEvents) return;
     try {
       const key = `hffv_events_${this._config.camera_entity}`;
       const serialized = JSON.stringify(this._events.slice(0, 30));
@@ -714,6 +734,11 @@ export class FrigateDoorbellCard extends LitElement {
       } else {
         this._events = events;
         this._hasMoreEvents = events.length >= limit;
+        if (!preservePagination) {
+          this._loadingNewer = false;
+          this._hasNewerEvents = false;
+          this._loadedUpperBound = null;
+        }
       }
       this._recordings = recordings;
       this._initialLoading = false;
@@ -782,6 +807,176 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
+  private _findFeedEventElement(id: string | undefined): HTMLElement | null {
+    if (!id) return null;
+    const escaped = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(id) : id;
+    if (this._viewMode === 'timeline') {
+      const tl = this.shadowRoot?.querySelector('hffv-timeline-view');
+      return (tl?.shadowRoot?.querySelector(`.timeline-row[data-event-id="${escaped}"]`) ??
+        null) as HTMLElement | null;
+    }
+    return (this.shadowRoot?.querySelector(`.feed-scroll .event-card[data-event-id="${escaped}"]`) ??
+      null) as HTMLElement | null;
+  }
+
+  private async _loadNewerEvents(): Promise<void> {
+    if (
+      !this._instanceId ||
+      this._loadingNewer ||
+      !this._hasNewerEvents ||
+      this._events.length === 0
+    ) {
+      return;
+    }
+
+    this._loadingNewer = true;
+    const cameraName = this._getCameraName();
+    const limit = this._config.max_events ?? 50;
+    const labels = this._selectedLabel
+      ? [this._selectedLabel]
+      : this._config.labels_filter;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    let windowAfter = Math.floor(
+      Math.max(this._loadedUpperBound ?? 0, this._events[0].start_time),
+    );
+    if (windowAfter >= nowSec) {
+      this._hasNewerEvents = false;
+      this._loadedUpperBound = null;
+      this._loadingNewer = false;
+      return;
+    }
+
+    try {
+      let bestBatch: FrigateEvent[] = [];
+      let bestEnd = windowAfter;
+      let reachedPresent = false;
+
+      // Advance forward over empty windows (up to 4 jumps) using activeDays to stay contiguous
+      for (let step = 0; step < 4; step++) {
+        const windowEnd = computeNextNewerWindowEnd(windowAfter, this._activeDays, nowSec);
+        const fetched = await fetchFrigateEvents(this.hass, {
+          instanceId: this._instanceId,
+          camera: cameraName,
+          after: windowAfter,
+          before: windowEnd,
+          labels,
+          limit,
+        });
+
+        if (fetched.length === 0) {
+          this._loadedUpperBound = windowEnd;
+          if (windowEnd >= nowSec) {
+            reachedPresent = true;
+            break;
+          }
+          windowAfter = windowEnd + 1;
+          continue;
+        }
+
+        bestBatch = fetched;
+        bestEnd = windowEnd;
+
+        // If Frigate capped at `limit`, binary-shrink upper bound so older events in the burst aren't skipped
+        if (fetched.length >= limit && windowEnd - windowAfter > 60) {
+          let lo = windowAfter;
+          let hi = windowEnd;
+          for (let iter = 0; iter < 4 && hi - lo > 60; iter++) {
+            const mid = Math.floor((lo + hi) / 2);
+            const probe = await fetchFrigateEvents(this.hass, {
+              instanceId: this._instanceId,
+              camera: cameraName,
+              after: lo,
+              before: mid,
+              labels,
+              limit,
+            });
+            if (probe.length === 0) {
+              lo = mid + 1;
+            } else if (probe.length < limit) {
+              bestBatch = probe;
+              bestEnd = mid;
+              break;
+            } else {
+              bestBatch = probe;
+              bestEnd = mid;
+              hi = mid;
+            }
+          }
+        }
+        break;
+      }
+
+      if (reachedPresent) {
+        this._hasNewerEvents = false;
+        this._loadedUpperBound = null;
+        this._loadingNewer = false;
+        this._persistEventsCache();
+        return;
+      }
+
+      if (bestBatch.length === 0) {
+        // Still bounded < nowSec after empty jumps; leave _hasNewerEvents true for next scroll
+        this._loadingNewer = false;
+        return;
+      }
+
+      for (const ev of bestBatch) {
+        const cached = this._aiCache.get(ev.id);
+        if (cached) ev._aiDescription = cached;
+      }
+
+      const prevCount = this._events.length;
+      const merged = prependNewerEvents(this._events, bestBatch);
+      const feedEl = this.shadowRoot?.querySelector('.feed-scroll') as HTMLElement | null;
+      const anchorId = this._events[0]?.id;
+      const prevAnchorEl = this._findFeedEventElement(anchorId);
+      const prevAnchorTop = prevAnchorEl ? prevAnchorEl.getBoundingClientRect().top : null;
+      const prevScrollHeight = feedEl?.scrollHeight ?? 0;
+      const prevScrollTop = feedEl?.scrollTop ?? 0;
+
+      this._loadedUpperBound = bestEnd;
+      if (bestEnd >= nowSec) {
+        this._hasNewerEvents = false;
+        this._loadedUpperBound = null;
+      }
+      this._loadingNewer = false;
+      if (merged.length > prevCount) {
+        this._events = merged;
+      }
+
+      await this.updateComplete;
+      if (this._viewMode === 'timeline') {
+        const tl = this.shadowRoot?.querySelector('hffv-timeline-view') as
+          | (HTMLElement & { updateComplete?: Promise<unknown> })
+          | null;
+        await tl?.updateComplete;
+      }
+
+      if (feedEl && merged.length > prevCount) {
+        const nextAnchorEl = this._findFeedEventElement(anchorId);
+        if (nextAnchorEl && prevAnchorTop !== null) {
+          feedEl.scrollTop += nextAnchorEl.getBoundingClientRect().top - prevAnchorTop;
+        } else {
+          const delta = feedEl.scrollHeight - prevScrollHeight;
+          if (delta > 0) {
+            feedEl.scrollTop = prevScrollTop + delta;
+          }
+        }
+        this._updateScrollDateLabel(feedEl);
+      }
+
+      void this._prepopulateAiDescriptions();
+      if (!this._hasNewerEvents) {
+        this._persistEventsCache();
+      }
+    } catch {
+      // Allow retrying on subsequent upward scroll
+    } finally {
+      this._loadingNewer = false;
+    }
+  }
+
   private _onFeedScroll(e: Event): void {
     const el = e.currentTarget as HTMLElement;
     if (this._scrollRaf === null) {
@@ -790,9 +985,45 @@ export class FrigateDoorbellCard extends LitElement {
         this._updateScrollDateLabel(el);
       });
     }
+    if (el.scrollTop <= 140 && this._hasNewerEvents) {
+      void this._loadNewerEvents();
+    }
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 140) {
       void this._loadMoreEvents();
     }
+  }
+
+  private _onFeedWheel(e: WheelEvent): void {
+    if (e.deltaY < 0 && this._hasNewerEvents && !this._loadingNewer) {
+      const el = e.currentTarget as HTMLElement;
+      if (el.scrollTop <= 2) {
+        void this._loadNewerEvents();
+      }
+    }
+  }
+
+  private _onFeedTouchStart(e: TouchEvent): void {
+    const el = e.currentTarget as HTMLElement;
+    if (e.touches.length === 1 && el.scrollTop <= 2 && this._hasNewerEvents) {
+      this._feedTouchStartY = e.touches[0].clientY;
+    } else {
+      this._feedTouchStartY = null;
+    }
+  }
+
+  private _onFeedTouchMove(e: TouchEvent): void {
+    if (this._feedTouchStartY === null || e.touches.length !== 1 || !this._hasNewerEvents) {
+      return;
+    }
+    const deltaY = e.touches[0].clientY - this._feedTouchStartY;
+    if (deltaY > 24 && !this._loadingNewer) {
+      this._feedTouchStartY = null;
+      void this._loadNewerEvents();
+    }
+  }
+
+  private _onFeedTouchEnd(): void {
+    this._feedTouchStartY = null;
   }
 
   private _updateScrollDateLabel(feedEl?: HTMLElement): void {
@@ -863,8 +1094,13 @@ export class FrigateDoorbellCard extends LitElement {
           const cached = this._aiCache.get(ev.id);
           if (cached) ev._aiDescription = cached;
         }
+        const nowSec = Math.floor(Date.now() / 1000);
+        const isAtToday = dateIso >= toLocalIsoDate(nowSec);
         this._events = fetched;
         this._hasMoreEvents = fetched.length >= limit;
+        this._loadingNewer = false;
+        this._hasNewerEvents = !isAtToday && fetched.length > 0;
+        this._loadedUpperBound = this._hasNewerEvents ? endOfDay : null;
         await this.updateComplete;
         if (this._viewMode === 'timeline') {
           const tl = this.shadowRoot?.querySelector('hffv-timeline-view') as
@@ -890,6 +1126,11 @@ export class FrigateDoorbellCard extends LitElement {
       this._scrollDateLabel = formatDayHeader(
         Math.floor(new Date(`${dateIso}T12:00:00`).getTime() / 1000),
       );
+    }
+
+    // Preload one contiguous batch of newer events above the selected date so scrolling up works immediately
+    if (this._hasNewerEvents && this._events.length > 0) {
+      await this._loadNewerEvents();
     }
   }
 
@@ -1682,6 +1923,7 @@ export class FrigateDoorbellCard extends LitElement {
             class="event-card ${isSelected ? 'selected' : ''}"
             data-day=${group}
             data-date-iso=${dateIso}
+            data-event-id=${ev.id}
             @click=${() => void this._selectEvent(ev)}
           >
             <img
@@ -2041,7 +2283,18 @@ export class FrigateDoorbellCard extends LitElement {
               `
             : null}
 
-          <div class="feed-scroll" @scroll=${this._onFeedScroll}>
+          <div
+            class="feed-scroll"
+            @scroll=${this._onFeedScroll}
+            @wheel=${this._onFeedWheel}
+            @touchstart=${this._onFeedTouchStart}
+            @touchmove=${this._onFeedTouchMove}
+            @touchend=${this._onFeedTouchEnd}
+            @touchcancel=${this._onFeedTouchEnd}
+          >
+            ${this._loadingNewer
+              ? html`<div class="empty-state" style="padding: 12px;">Loading newer events…</div>`
+              : null}
             ${this._viewMode === 'list'
               ? this._renderGroupedList()
               : html`

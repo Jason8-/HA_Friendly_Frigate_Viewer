@@ -306,3 +306,67 @@ export function parseEventSubscriptionPayload(msg: unknown): ParsedEventSubPaylo
     description: typeof data?.description === 'string' ? data.description : undefined,
   };
 }
+
+/**
+ * Pick the next upper `before` timestamp (seconds) for contiguous upward pagination
+ * from `windowAfterSec`, using `activeDays` so empty days don't cause `frigate/events/get`
+ * (which always sorts DESC) to skip intermediate days and return only Today's latest page.
+ */
+export function computeNextNewerWindowEnd(
+  windowAfterSec: number,
+  activeDays: readonly string[],
+  nowSec: number,
+): number {
+  const afterDateIso = toLocalIsoDate(windowAfterSec);
+  let hasValidActiveDays = false;
+  let nextDayIso: string | null = null;
+  let nextEndOfDay = Infinity;
+
+  for (const d of activeDays) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+    hasValidActiveDays = true;
+    if (d < afterDateIso) continue;
+    const endOfDay = Math.floor(new Date(`${d}T23:59:59`).getTime() / 1000);
+    if (endOfDay <= windowAfterSec) continue;
+    if (!nextDayIso || d < nextDayIso) {
+      nextDayIso = d;
+      nextEndOfDay = endOfDay;
+    }
+  }
+
+  if (nextDayIso !== null) {
+    return Math.min(nowSec, nextEndOfDay);
+  }
+  if (hasValidActiveDays) {
+    return nowSec;
+  }
+  return Math.min(nowSec, windowAfterSec + 86400);
+}
+
+/**
+ * Deduplicate `newerBatch` against `existing`, sort new items newest-first,
+ * and prepend them above `existing`.
+ */
+export function prependNewerEvents(
+  existing: readonly FrigateEvent[],
+  newerBatch: readonly FrigateEvent[],
+): FrigateEvent[] {
+  if (newerBatch.length === 0) return [...existing];
+
+  const seen = new Set<string>();
+  for (const ev of existing) {
+    seen.add(ev.id);
+  }
+
+  const uniqueNewer: FrigateEvent[] = [];
+  for (const ev of newerBatch) {
+    if (!seen.has(ev.id)) {
+      seen.add(ev.id);
+      uniqueNewer.push(ev);
+    }
+  }
+
+  if (uniqueNewer.length === 0) return [...existing];
+  uniqueNewer.sort((a, b) => b.start_time - a.start_time);
+  return [...uniqueNewer, ...existing];
+}

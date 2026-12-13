@@ -1,0 +1,28 @@
+name: Feature Request
+description: Suggest an improvement or new feature for HA Friendly Frigate Viewer
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What problem does this solve, or what workflow would it improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you'd like this to work on both desktop and mobile (if applicable).
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context / Mockups
+      description: Screenshots, sketches, or examples from other cards/apps.
+    validations:
+      required: false

@@ -53,6 +53,8 @@ export class FdcCalendarSheet extends LitElement {
 
     .sheet {
       width: 100%;
+      max-height: 100%;
+      overflow-y: auto;
       background: var(--hffv-surface, #1e2025);
       color: var(--hffv-text, #f1f3f4);
       border-top-left-radius: 22px;
@@ -187,6 +189,36 @@ export class FdcCalendarSheet extends LitElement {
 
     .day-cell.selected::after {
       display: none;
+    }
+
+    @media (max-height: 520px) {
+      .sheet {
+        padding: 2px 12px 12px;
+      }
+
+      .handle-bar {
+        padding: 6px 0 8px;
+      }
+
+      .sheet-title {
+        font-size: 16px;
+        margin-bottom: 6px;
+      }
+
+      .month-row {
+        margin-bottom: 6px;
+        font-size: 14px;
+      }
+
+      .grid {
+        gap: 2px;
+      }
+
+      .day-cell {
+        width: 30px;
+        height: 30px;
+        font-size: 13px;
+      }
     }
   `;
 

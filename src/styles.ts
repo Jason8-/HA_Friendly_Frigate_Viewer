@@ -45,7 +45,20 @@ export const cardStyles = css`
           env(safe-area-inset-bottom, 0px)
       )
     );
-    min-height: 460px;
+    min-height: min(
+      460px,
+      calc(
+        100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px)
+      )
+    );
+    min-height: min(
+      460px,
+      calc(
+        100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px)
+      )
+    );
   }
 
   .history-pane {
@@ -535,5 +548,42 @@ export const cardStyles = css`
     width: var(--hffv-pane-width);
     justify-content: center;
     transform: none;
+  }
+
+  /* Short / mobile landscape viewports */
+  @media (max-height: 520px) {
+    :host {
+      --hffv-pane-width: clamp(240px, 38vw, 340px);
+    }
+
+    ha-card {
+      min-height: 0;
+    }
+
+    .toolbar {
+      padding: 8px 10px 6px;
+      gap: 6px;
+    }
+
+    .date-btn {
+      padding: 6px 10px;
+      font-size: 13px;
+      gap: 6px;
+    }
+
+    .tool-btn {
+      width: 34px;
+      height: 34px;
+    }
+
+    .floating-controls {
+      bottom: 10px;
+    }
+
+    .primary-pill-btn {
+      height: 40px;
+      padding: 0 16px;
+      font-size: 14px;
+    }
   }
 `;

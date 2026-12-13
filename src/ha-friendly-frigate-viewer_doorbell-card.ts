@@ -15,7 +15,7 @@ import {
   getRecordingClipUrl,
   inferFrigateCameraName,
   inspectGo2RtcTwoWayAudio,
-  regenerateFrigateGenAiDescription,
+  regenerateFrigateGenAiViaRestCommand,
   resolveEventClipUrl,
   retainFrigateEvent,
   subscribeFrigateEvents,
@@ -1297,10 +1297,13 @@ export class FrigateDoorbellCard extends LitElement {
     let desc: string | null = null;
     let regenerateFailed = false;
     try {
-      // If using Frigate GenAI, trigger regeneration when frigate_url is configured, then refresh
+      // If using Frigate GenAI, trigger regeneration via rest_command if configured, then refresh
       if (this._config.ai_provider === 'frigate_genai' && force && this._instanceId) {
-        if (this._config.frigate_url?.trim()) {
-          const ok = await regenerateFrigateGenAiDescription(this._config.frigate_url, event.id);
+        const hasRestCommand = Boolean(
+          this.hass.services?.rest_command?.frigate_regenerate_description,
+        );
+        if (hasRestCommand) {
+          const ok = await regenerateFrigateGenAiViaRestCommand(this.hass, event.id);
           if (!ok) {
             regenerateFailed = true;
           }
@@ -1310,7 +1313,7 @@ export class FrigateDoorbellCard extends LitElement {
             this._config.frigate_camera_name ||
             inferFrigateCameraName(this._config.camera_entity, this.hass);
           const previousDesc = event.data?.description ?? '';
-          const attempts = this._config.frigate_url?.trim() ? 4 : 1;
+          const attempts = hasRestCommand ? 4 : 1;
           for (let i = 0; i < attempts; i++) {
             if (i > 0) {
               await new Promise((r) => window.setTimeout(r, 1500));
@@ -1325,7 +1328,7 @@ export class FrigateDoorbellCard extends LitElement {
             const match = refreshed.find((r) => r.id === event.id);
             if (match?.data?.description) {
               event.data = match.data;
-              if (!this._config.frigate_url?.trim() || match.data.description !== previousDesc) {
+              if (!hasRestCommand || match.data.description !== previousDesc) {
                 break;
               }
             }

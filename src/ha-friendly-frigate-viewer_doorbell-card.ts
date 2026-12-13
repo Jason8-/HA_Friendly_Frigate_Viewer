@@ -15,7 +15,6 @@ import {
   getRecordingClipUrl,
   inferFrigateCameraName,
   inspectGo2RtcTwoWayAudio,
-  regenerateFrigateGenAiViaRestCommand,
   resolveEventClipUrl,
   retainFrigateEvent,
   subscribeFrigateEvents,
@@ -1295,57 +1294,15 @@ export class FrigateDoorbellCard extends LitElement {
     this._aiStatus = { ...this._aiStatus, [event.id]: 'loading' };
 
     let desc: string | null = null;
-    let regenerateFailed = false;
     try {
-      // If using Frigate GenAI, trigger regeneration via rest_command if configured, then refresh
-      if (this._config.ai_provider === 'frigate_genai' && force && this._instanceId) {
-        const hasRestCommand = Boolean(
-          this.hass.services?.rest_command?.frigate_regenerate_description,
-        );
-        if (hasRestCommand) {
-          const ok = await regenerateFrigateGenAiViaRestCommand(this.hass, event.id);
-          if (!ok) {
-            regenerateFailed = true;
-          }
-        }
-        if (!regenerateFailed) {
-          const cameraName =
-            this._config.frigate_camera_name ||
-            inferFrigateCameraName(this._config.camera_entity, this.hass);
-          const previousDesc = event.data?.description ?? '';
-          const attempts = hasRestCommand ? 4 : 1;
-          for (let i = 0; i < attempts; i++) {
-            if (i > 0) {
-              await new Promise((r) => window.setTimeout(r, 1500));
-            }
-            const refreshed = await fetchFrigateEvents(this.hass, {
-              instanceId: this._instanceId,
-              camera: cameraName,
-              after: Math.floor(event.start_time) - 1,
-              before: Math.floor(event.start_time) + 2,
-              limit: 5,
-            });
-            const match = refreshed.find((r) => r.id === event.id);
-            if (match?.data?.description) {
-              event.data = match.data;
-              if (!hasRestCommand || match.data.description !== previousDesc) {
-                break;
-              }
-            }
-          }
-        }
-      }
-
-      if (!regenerateFailed) {
-        desc = await describeEventWithAi(
-          this.hass,
-          event,
-          this._config.ai_provider,
-          this._config.ai_entity,
-          this._config.ai_prompt,
-          force,
-        );
-      }
+      desc = await describeEventWithAi(
+        this.hass,
+        event,
+        this._config.ai_provider,
+        this._config.ai_entity,
+        this._config.ai_prompt,
+        force,
+      );
     } catch {
       desc = null;
     }
@@ -1503,7 +1460,9 @@ export class FrigateDoorbellCard extends LitElement {
                     style="--mdc-icon-size: 18px;"
                   ></ha-icon>
                 </button>
-                ${this._config.ai_provider && this._config.ai_provider !== 'none'
+                ${this._config.ai_provider &&
+                this._config.ai_provider !== 'none' &&
+                this._config.ai_provider !== 'frigate_genai'
                   ? (() => {
                       const st = this._aiStatus[ev.id];
                       const icon =
@@ -1517,9 +1476,7 @@ export class FrigateDoorbellCard extends LitElement {
                       return html`
                         <button
                           class="event-more-btn ${st === 'success' ? 'success' : ''} ${st === 'error' ? 'error' : ''}"
-                          title=${this._config.ai_provider === 'frigate_genai'
-                            ? 'Refresh Frigate GenAI description'
-                            : 'Regenerate AI description'}
+                          title="Regenerate AI description"
                           @click=${(e: Event) => {
                             e.stopPropagation();
                             if (st !== 'loading') {

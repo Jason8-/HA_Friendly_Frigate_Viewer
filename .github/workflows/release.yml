@@ -15,8 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
-      - run: npm run build
+          cache: 'npm'
+      - run: npm ci
+      - run: npm test
+      - run: CARD_VERSION=${{ github.ref_name }} npm run build
       - name: Upload HACS bundle asset
         uses: softprops/action-gh-release@v2
         with:

@@ -2,6 +2,12 @@
 
 A **100% independent, Google Home / Nest-style** Lovelace custom card for Home Assistant + Frigate, built for public release via HACS.
 
+## Desktop/Widescreen View:
+<img width="1622" height="949" alt="image" src="https://github.com/user-attachments/assets/74120e42-171b-48ac-955f-83f74e34e786" />
+
+## Mobile/Narrowscreen View:
+<img width="522" height="1006" alt="image" src="https://github.com/user-attachments/assets/b0ab7411-f10d-4d42-9b2d-02e68aa658c2" />
+
 ## Features
 - **Live Camera Feed + Two-Way Audio**: Connects via Frigate's `go2rtc` WebRTC proxy for low-latency ONVIF backchannel two-way audio (or falls back to Home Assistant's native WebRTC / HLS stream), automatically detecting backchannel capability and hiding the **Talk** button when unavailable. Supports **Tap to Toggle** or **Press & Hold** modes and automatically pauses streams/microphone when backgrounded.
 - **Scrollable Event List & Recording-Aware Timeline**: Switch between a grouped event feed (`Today`, `Yesterday`, ...) with infinite scroll and dynamic date header tracking, or a vertical hour-by-hour timeline. Automatically detects whether Frigate has 24/7 continuous recordings enabled (showing 15-minute scrubbing slots) or event-only recordings.

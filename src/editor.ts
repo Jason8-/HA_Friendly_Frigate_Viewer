@@ -134,7 +134,12 @@ export class FrigateDoorbellCardEditor extends LitElement {
       },
     );
 
-    if (aiProvider === 'ha_ai_task') {
+    if (aiProvider === 'frigate_genai') {
+      baseSchema.push({
+        name: 'frigate_url',
+        selector: { text: {} },
+      });
+    } else if (aiProvider === 'ha_ai_task') {
       baseSchema.push({
         name: 'ai_entity',
         selector: { entity: { domain: ['ai_task'] } },
@@ -176,6 +181,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       clip_idle_return_seconds: 'Return to Live After Clip Ends (Seconds, 0 = Off)',
       default_view: 'Default History View',
       ai_provider: 'Generative AI Descriptions',
+      frigate_url: 'Frigate Base URL for GenAI Regenerate (Optional, e.g. https://...)',
       ai_entity: 'Home Assistant AI / Conversation Entity',
       ai_prepopulate_limit: 'Pre-populate AI Descriptions (Recent Events)',
       ai_prompt: 'Custom AI Prompt (Optional)',

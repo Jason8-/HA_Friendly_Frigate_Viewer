@@ -2,11 +2,11 @@
 
 A **100% independent, Google Home / Nest-style** Lovelace custom card for Home Assistant + Frigate, built for public release via HACS.
 
-## Desktop/Widescreen View:
-<img width="1622" height="949" alt="image" src="https://github.com/user-attachments/assets/74120e42-171b-48ac-955f-83f74e34e786" />
+## Desktop/Widescreen View
+![Desktop/Widescreen View](https://github.com/user-attachments/assets/74120e42-171b-48ac-955f-83f74e34e786)
 
-## Mobile/Narrowscreen View:
-<img width="522" height="1006" alt="image" src="https://github.com/user-attachments/assets/b0ab7411-f10d-4d42-9b2d-02e68aa658c2" />
+## Mobile/Narrowscreen View
+![Mobile/Narrowscreen View](https://github.com/user-attachments/assets/b0ab7411-f10d-4d42-9b2d-02e68aa658c2)
 
 ## Features
 - **Live Camera Feed + Two-Way Audio**: Connects via Frigate's `go2rtc` WebRTC proxy for low-latency ONVIF backchannel two-way audio (or falls back to Home Assistant's native WebRTC / HLS stream), automatically detecting backchannel capability and hiding the **Talk** button when unavailable. Supports **Tap to Toggle** or **Press & Hold** modes and automatically pauses streams/microphone when backgrounded.
@@ -36,7 +36,7 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 
 2. Install **HA Friendly Frigate Viewer** and reload your browser.
 3. Add a new card to any dashboard, search for **HA Friendly Frigate Viewer: Doorbell Card** (or `custom:ha-friendly-frigate-viewer_doorbell-card`), and use the visual Setup Wizard.
-Note: For a full-screen, screen-adaptive view, create a new Lovelace view as a "Panel (single card).
+Note: For a full-screen, screen-adaptive view, create a new Lovelace view as a "Panel (single card)".
 
 ---
 

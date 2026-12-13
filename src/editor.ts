@@ -6,6 +6,7 @@ import type { FrigateDoorbellCardConfig, HomeAssistant } from './types';
 export class FrigateDoorbellCardEditor extends LitElement {
   @property({ attribute: false }) hass!: HomeAssistant;
   @state() private _config!: FrigateDoorbellCardConfig;
+  @state() private _copiedSnippet = false;
 
   static styles = css`
     .editor-container {
@@ -19,6 +20,61 @@ export class FrigateDoorbellCardEditor extends LitElement {
       font-size: 12px;
       color: var(--secondary-text-color);
       line-height: 1.4;
+    }
+
+    .genai-note {
+      border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.12));
+      border-radius: 10px;
+      padding: 12px;
+      background: var(--secondary-background-color, rgba(255, 255, 255, 0.04));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .genai-note-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .genai-status {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--success-color, #4caf50);
+    }
+
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.16));
+      background: var(--card-background-color, transparent);
+      color: var(--primary-text-color);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .yaml-snippet {
+      margin: 0;
+      padding: 10px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.25);
+      font-family: var(--code-font-family, monospace);
+      font-size: 11.5px;
+      line-height: 1.45;
+      overflow-x: auto;
+      white-space: pre;
+      user-select: all;
     }
   `;
 
@@ -134,12 +190,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       },
     );
 
-    if (aiProvider === 'frigate_genai') {
-      baseSchema.push({
-        name: 'frigate_url',
-        selector: { text: {} },
-      });
-    } else if (aiProvider === 'ha_ai_task') {
+    if (aiProvider === 'ha_ai_task') {
       baseSchema.push({
         name: 'ai_entity',
         selector: { entity: { domain: ['ai_task'] } },
@@ -181,7 +232,6 @@ export class FrigateDoorbellCardEditor extends LitElement {
       clip_idle_return_seconds: 'Return to Live After Clip Ends (Seconds, 0 = Off)',
       default_view: 'Default History View',
       ai_provider: 'Generative AI Descriptions',
-      frigate_url: 'Frigate Base URL for GenAI Regenerate (Optional, e.g. https://...)',
       ai_entity: 'Home Assistant AI / Conversation Entity',
       ai_prepopulate_limit: 'Pre-populate AI Descriptions (Recent Events)',
       ai_prompt: 'Custom AI Prompt (Optional)',
@@ -189,8 +239,32 @@ export class FrigateDoorbellCardEditor extends LitElement {
     return labels[schema.name] ?? schema.name;
   };
 
+  private static readonly _REST_COMMAND_YAML = [
+    'rest_command:',
+    '  frigate_regenerate_description:',
+    '    url: "http://FRIGATE_HOST:5000/api/events/{{ event_id }}/description/regenerate?force=true"',
+    '    method: PUT',
+  ].join('\n');
+
+  private async _copyRestCommandYaml(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(FrigateDoorbellCardEditor._REST_COMMAND_YAML);
+      this._copiedSnippet = true;
+      window.setTimeout(() => {
+        this._copiedSnippet = false;
+      }, 2500);
+    } catch {
+      // Clipboard API may be unavailable in insecure contexts
+    }
+  }
+
   render() {
     if (!this.hass || !this._config) return null;
+
+    const isFrigateGenAi = (this._config.ai_provider ?? 'none') === 'frigate_genai';
+    const hasRestCommand = Boolean(
+      this.hass.services?.rest_command?.frigate_regenerate_description,
+    );
 
     return html`
       <div class="editor-container">
@@ -206,6 +280,41 @@ export class FrigateDoorbellCardEditor extends LitElement {
           .computeLabel=${this._computeLabel}
           @value-changed=${this._valueChanged}
         ></ha-form>
+        ${isFrigateGenAi
+          ? html`
+              <div class="genai-note">
+                <div class="genai-note-header">
+                  <span>
+                    Optional: Regenerate GenAI via <code>configuration.yaml</code>
+                  </span>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    title="Copy configuration.yaml snippet to clipboard"
+                    @click=${this._copyRestCommandYaml}
+                  >
+                    <ha-icon
+                      icon=${this._copiedSnippet ? 'mdi:check' : 'mdi:content-copy'}
+                      style="--mdc-icon-size: 14px;"
+                    ></ha-icon>
+                    <span>${this._copiedSnippet ? 'Copied!' : 'Copy'}</span>
+                  </button>
+                </div>
+                <div class="hint">
+                  Home Assistant's Frigate integration doesn't proxy the GenAI regenerate endpoint.
+                  To enable the regenerate button on events, add this to
+                  <code>configuration.yaml</code> (replace <code>FRIGATE_HOST</code> with your
+                  Frigate IP/hostname) and restart Home Assistant:
+                </div>
+                <pre class="yaml-snippet">${FrigateDoorbellCardEditor._REST_COMMAND_YAML}</pre>
+                ${hasRestCommand
+                  ? html`<div class="genai-status">
+                      ✓ rest_command.frigate_regenerate_description detected
+                    </div>`
+                  : null}
+              </div>
+            `
+          : null}
       </div>
     `;
   }

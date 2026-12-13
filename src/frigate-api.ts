@@ -335,6 +335,29 @@ export function getRecordingClipUrl(
 }
 
 /**
+ * Trigger Frigate GenAI description regeneration directly against Frigate's HTTP API.
+ * Requires a browser-reachable `frigate_url` (e.g. https://frigate.example.com) because
+ * `frigate-hass-integration` does not proxy `/api/events/{id}/description/regenerate`.
+ */
+export async function regenerateFrigateGenAiDescription(
+  frigateUrl: string,
+  eventId: string,
+): Promise<boolean> {
+  const base = frigateUrl.trim().replace(/\/+$/, '');
+  if (!base) return false;
+  try {
+    const resp = await fetch(
+      `${base}/api/events/${encodeURIComponent(eventId)}/description/regenerate?force=true`,
+      { method: 'PUT' },
+    );
+    return resp.ok;
+  } catch (err) {
+    console.warn('[ha-friendly-frigate-viewer] Frigate GenAI regenerate request failed:', err);
+    return false;
+  }
+}
+
+/**
  * Generate or retrieve an AI description for a Frigate event using built-in
  * Frigate GenAI or native Home Assistant AI integrations (AI Task / Conversation).
  */

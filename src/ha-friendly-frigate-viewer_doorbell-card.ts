@@ -2329,10 +2329,10 @@ export class FrigateDoorbellCard extends LitElement {
                       style="--mdc-icon-size: 20px;"
                     ></ha-icon>
                   </button>
-                  <span class="clip-time">
-                    ${formatClipClock(this._clipCurrentTime)} /
-                    ${formatClipClock(this._clipDuration)}
-                  </span>
+                  <span
+                    class="clip-time"
+                    .textContent=${`${formatClipClock(this._clipCurrentTime)} / ${formatClipClock(this._clipDuration)}`}
+                  ></span>
                   <input
                     class="clip-range"
                     type="range"

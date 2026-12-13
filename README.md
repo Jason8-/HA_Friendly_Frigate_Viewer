@@ -36,6 +36,7 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 
 2. Install **HA Friendly Frigate Viewer** and reload your browser.
 3. Add a new card to any dashboard, search for **HA Friendly Frigate Viewer: Doorbell Card** (or `custom:ha-friendly-frigate-viewer_doorbell-card`), and use the visual Setup Wizard.
+Note: For a full-screen, screen-adaptive view, create a new Lovelace view as a "Panel (single card).
 
 ---
 

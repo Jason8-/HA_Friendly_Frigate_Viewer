@@ -462,8 +462,8 @@ export const cardStyles = css`
     padding: 0 20px;
     border-radius: 999px;
     border: none;
-    background: var(--primary-text-color, #f1f3f4);
-    color: var(--hffv-bg, #121316);
+    background: var(--primary-color, var(--hffv-accent, #03a9f4));
+    color: var(--text-primary-color, #ffffff);
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;

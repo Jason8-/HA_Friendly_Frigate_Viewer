@@ -1,5 +1,6 @@
 import { LitElement, css, html } from 'lit';
-import { customElement, property, state } from 'lit/decorators.js';
+import { customElement, property, query, state } from 'lit/decorators.js';
+import { formatMonthYear, getMinYearMonth } from '../utils';
 
 @customElement('hffv-calendar-sheet')
 export class FdcCalendarSheet extends LitElement {
@@ -10,12 +11,19 @@ export class FdcCalendarSheet extends LitElement {
 
   @state() private viewYear = new Date().getFullYear();
   @state() private viewMonth = new Date().getMonth(); // 0-indexed
-  @state() private _dragOffsetY = 0;
-  @state() private _dragOffsetX = 0;
-  @state() private _dragOffsetXUnit: 'px' | '%' = 'px';
-  @state() private _gridOpacity = 1;
-  @state() private _gridTransition = 'transform 0.22s cubic-bezier(0, 0, 0.2, 1), opacity 0.18s ease';
   @state() private _dragging = false;
+
+  @query('.sheet') private _sheetEl?: HTMLElement;
+  @query('.grid') private _gridEl?: HTMLElement;
+
+  private _activeSet = new Set<string>();
+  private _minYm: { year: number; month: number } = getMinYearMonth([]);
+
+  private _dragOffsetY = 0;
+  private _dragOffsetX = 0;
+  private _dragOffsetXUnit: 'px' | '%' = 'px';
+  private _gridOpacity = 1;
+  private _gridTransition = 'transform 0.22s cubic-bezier(0, 0, 0.2, 1), opacity 0.18s ease';
 
   private _dragStartX = 0;
   private _dragStartY = 0;
@@ -25,6 +33,7 @@ export class FdcCalendarSheet extends LitElement {
   private _wheelAccumX = 0;
   private _wheelCooldownUntil = 0;
   private _animTimer: number | null = null;
+  private _rafId: number | null = null;
 
   static styles = css`
     .backdrop {
@@ -38,14 +47,14 @@ export class FdcCalendarSheet extends LitElement {
 
     :host([wide]) .backdrop {
       left: auto;
-      width: 390px;
+      width: var(--hffv-pane-width, 390px);
       max-width: 100%;
     }
 
     .sheet {
       width: 100%;
-      background: #1e2025;
-      color: #f1f3f4;
+      background: var(--hffv-surface, #1e2025);
+      color: var(--hffv-text, #f1f3f4);
       border-top-left-radius: 22px;
       border-top-right-radius: 22px;
       padding: 4px 18px 22px;
@@ -75,7 +84,7 @@ export class FdcCalendarSheet extends LitElement {
       width: 40px;
       height: 4px;
       border-radius: 2px;
-      background: #75797f;
+      background: var(--hffv-text-muted, #75797f);
     }
 
     .sheet-title {
@@ -96,7 +105,7 @@ export class FdcCalendarSheet extends LitElement {
     .nav-btn {
       background: transparent;
       border: none;
-      color: #f1f3f4;
+      color: var(--hffv-text, #f1f3f4);
       width: 34px;
       height: 34px;
       border-radius: 50%;
@@ -105,7 +114,7 @@ export class FdcCalendarSheet extends LitElement {
     }
 
     .nav-btn:hover {
-      background: rgba(255, 255, 255, 0.08);
+      background: var(--divider-color, rgba(255, 255, 255, 0.08));
     }
 
     .nav-btn:disabled {
@@ -132,7 +141,7 @@ export class FdcCalendarSheet extends LitElement {
 
     .weekday {
       font-size: 12px;
-      color: #9aa0a6;
+      color: var(--hffv-text-muted, #9aa0a6);
       padding-bottom: 6px;
     }
 
@@ -144,7 +153,8 @@ export class FdcCalendarSheet extends LitElement {
       border-radius: 50%;
       border: none;
       background: transparent;
-      color: #6e737a;
+      color: var(--hffv-text-muted, #6e737a);
+      opacity: 0.6;
       font-size: 14px;
       cursor: pointer;
       position: relative;
@@ -153,7 +163,8 @@ export class FdcCalendarSheet extends LitElement {
     }
 
     .day-cell.has-events {
-      color: #f1f3f4;
+      color: var(--hffv-text, #f1f3f4);
+      opacity: 1;
       font-weight: 500;
     }
 
@@ -164,12 +175,13 @@ export class FdcCalendarSheet extends LitElement {
       width: 4px;
       height: 4px;
       border-radius: 50%;
-      background: #8ab4f8;
+      background: var(--hffv-accent, #8ab4f8);
     }
 
     .day-cell.selected {
-      background: var(--primary-color, #a8c7fa);
+      background: var(--primary-color, var(--hffv-accent, #a8c7fa));
       color: var(--text-primary-color, #ffffff);
+      opacity: 1;
       font-weight: 700;
     }
 
@@ -178,32 +190,63 @@ export class FdcCalendarSheet extends LitElement {
     }
   `;
 
-  protected updated(changedProps: Map<string, unknown>): void {
-    super.updated(changedProps);
-    if (changedProps.has('open') && this.open && this.selectedDate) {
-      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(this.selectedDate);
-      if (m) {
-        this.viewYear = Number(m[1]);
-        this.viewMonth = Number(m[2]) - 1;
-      }
+  public disconnectedCallback(): void {
+    super.disconnectedCallback();
+    if (this._animTimer !== null) {
+      window.clearTimeout(this._animTimer);
+      this._animTimer = null;
+    }
+    if (this._rafId !== null) {
+      window.cancelAnimationFrame(this._rafId);
+      this._rafId = null;
     }
   }
 
-  private _minYearMonth(): { year: number; month: number } {
-    const now = new Date();
-    let earliest: string | null = null;
-    for (const d of this.activeDays) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!earliest || d < earliest)) {
-        earliest = d;
+  protected willUpdate(changedProps: Map<string, unknown>): void {
+    if (changedProps.has('activeDays')) {
+      this._activeSet = new Set(this.activeDays);
+      this._minYm = getMinYearMonth(this.activeDays);
+    }
+    if (changedProps.has('open') && this.open) {
+      if (this.selectedDate) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(this.selectedDate);
+        if (m) {
+          this.viewYear = Number(m[1]);
+          this.viewMonth = Number(m[2]) - 1;
+        }
       }
+      this._dragOffsetY = 0;
+      this._dragOffsetX = 0;
+      this._dragOffsetXUnit = 'px';
+      this._gridOpacity = 1;
+      this._gridTransition = 'transform 0.22s cubic-bezier(0, 0, 0.2, 1), opacity 0.18s ease';
     }
-    if (!earliest) {
-      return { year: now.getFullYear(), month: now.getMonth() };
+  }
+
+  protected updated(changedProps: Map<string, unknown>): void {
+    super.updated(changedProps);
+    if (changedProps.has('open') && this.open) {
+      this._applyDomStyles();
     }
-    return {
-      year: Number(earliest.slice(0, 4)),
-      month: Number(earliest.slice(5, 7)) - 1,
-    };
+  }
+
+  private _applyDomStyles(): void {
+    if (this._sheetEl) {
+      this._sheetEl.style.transform = `translateY(${this._dragOffsetY}px)`;
+    }
+    if (this._gridEl) {
+      this._gridEl.style.transition = this._gridTransition;
+      this._gridEl.style.transform = `translateX(${this._dragOffsetX}${this._dragOffsetXUnit})`;
+      this._gridEl.style.opacity = String(this._gridOpacity);
+    }
+  }
+
+  private _scheduleDomStyles(): void {
+    if (this._rafId !== null) return;
+    this._rafId = window.requestAnimationFrame(() => {
+      this._rafId = null;
+      this._applyDomStyles();
+    });
   }
 
   private _maxYearMonth(): { year: number; month: number } {
@@ -212,8 +255,7 @@ export class FdcCalendarSheet extends LitElement {
   }
 
   private _canPrevMonth(): boolean {
-    const min = this._minYearMonth();
-    return this.viewYear * 12 + this.viewMonth > min.year * 12 + min.month;
+    return this.viewYear * 12 + this.viewMonth > this._minYm.year * 12 + this._minYm.month;
   }
 
   private _canNextMonth(): boolean {
@@ -232,6 +274,7 @@ export class FdcCalendarSheet extends LitElement {
     this._dragOffsetXUnit = '%';
     this._dragOffsetX = direction === 1 ? -100 : 100;
     this._gridOpacity = 0;
+    this._applyDomStyles();
 
     this._animTimer = window.setTimeout(() => {
       this._animTimer = null;
@@ -256,6 +299,7 @@ export class FdcCalendarSheet extends LitElement {
       this._dragOffsetXUnit = '%';
       this._dragOffsetX = direction === 1 ? 65 : -65;
       this._gridOpacity = 0;
+      this._applyDomStyles();
 
       // Slide new month smoothly into place on the next frame
       window.requestAnimationFrame(() => {
@@ -265,6 +309,7 @@ export class FdcCalendarSheet extends LitElement {
           this._dragOffsetXUnit = 'px';
           this._dragOffsetX = 0;
           this._gridOpacity = 1;
+          this._applyDomStyles();
         });
       });
     }, 145);
@@ -294,6 +339,10 @@ export class FdcCalendarSheet extends LitElement {
     if (this._animTimer !== null) {
       window.clearTimeout(this._animTimer);
       this._animTimer = null;
+    }
+    if (this._rafId !== null) {
+      window.cancelAnimationFrame(this._rafId);
+      this._rafId = null;
     }
     this._dragOffsetY = 0;
     this._dragOffsetX = 0;
@@ -333,6 +382,9 @@ export class FdcCalendarSheet extends LitElement {
         return;
       }
       this._dragging = true;
+      if (this._gridEl && this._dragAxis === 'x') {
+        this._gridEl.classList.add('dragging');
+      }
       if (!this._dragCaptured) {
         this._dragCaptured = true;
         try {
@@ -352,6 +404,7 @@ export class FdcCalendarSheet extends LitElement {
     } else if (this._dragAxis === 'y') {
       this._dragOffsetY = Math.max(0, dy);
     }
+    this._scheduleDomStyles();
   }
 
   private _onPointerUp() {
@@ -365,15 +418,16 @@ export class FdcCalendarSheet extends LitElement {
     this._dragging = false;
     this._dragCaptured = false;
     this._dragAxis = 'none';
+    this._gridEl?.classList.remove('dragging');
 
     if (wasDragging && axis === 'x') {
       if (offsetX <= -50 && this._canNextMonth()) {
-        this._nextMonth();
         this._dragOffsetY = 0;
+        this._nextMonth();
         return;
       } else if (offsetX >= 50 && this._canPrevMonth()) {
-        this._prevMonth();
         this._dragOffsetY = 0;
+        this._prevMonth();
         return;
       }
       this._gridTransition = 'transform 0.2s cubic-bezier(0, 0, 0.2, 1), opacity 0.16s ease';
@@ -389,6 +443,7 @@ export class FdcCalendarSheet extends LitElement {
       this._gridOpacity = 1;
     }
     this._dragOffsetY = 0;
+    this._applyDomStyles();
   }
 
   private _onWheel(e: WheelEvent) {
@@ -417,12 +472,8 @@ export class FdcCalendarSheet extends LitElement {
 
     const firstDay = new Date(this.viewYear, this.viewMonth, 1).getDay();
     const daysInMonth = new Date(this.viewYear, this.viewMonth + 1, 0).getDate();
-    const monthLabel = new Date(this.viewYear, this.viewMonth, 1).toLocaleDateString(undefined, {
-      month: 'long',
-      year: 'numeric',
-    });
+    const monthLabel = formatMonthYear(this.viewYear, this.viewMonth);
 
-    const activeSet = new Set(this.activeDays);
     const cells: (number | null)[] = [
       ...Array.from({ length: firstDay }, () => null),
       ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
@@ -432,7 +483,6 @@ export class FdcCalendarSheet extends LitElement {
       <div class="backdrop" @click=${this._close}>
         <div
           class="sheet ${this._dragging ? 'dragging' : ''}"
-          style="transform: translateY(${this._dragOffsetY}px)"
           @click=${(e: Event) => e.stopPropagation()}
           @pointerdown=${this._onPointerDown}
           @pointermove=${this._onPointerMove}
@@ -472,17 +522,14 @@ export class FdcCalendarSheet extends LitElement {
           </div>
 
           <div class="grid-viewport">
-            <div
-              class="grid ${this._dragging && this._dragAxis === 'x' ? 'dragging' : ''}"
-              style="transform: translateX(${this._dragOffsetX}${this._dragOffsetXUnit}); opacity: ${this._gridOpacity}; transition: ${this._gridTransition};"
-            >
+            <div class="grid">
               ${['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => html`<div class="weekday">${d}</div>`)}
               ${cells.map((day) => {
                 if (!day) return html`<div></div>`;
                 const mm = String(this.viewMonth + 1).padStart(2, '0');
                 const dd = String(day).padStart(2, '0');
                 const iso = `${this.viewYear}-${mm}-${dd}`;
-                const hasEvents = activeSet.has(iso);
+                const hasEvents = this._activeSet.has(iso);
                 const isSelected = iso === this.selectedDate;
                 return html`
                   <button

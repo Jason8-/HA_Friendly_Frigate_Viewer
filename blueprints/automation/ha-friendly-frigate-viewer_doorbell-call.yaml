@@ -13,6 +13,7 @@ blueprint:
         entity:
           domain:
             - binary_sensor
+            - event
     camera_entity:
       name: Doorbell Camera
       description: Camera entity to attach as a live preview in the notification.
@@ -22,7 +23,10 @@ blueprint:
             - camera
     notify_devices:
       name: Phones to Notify
-      description: Select one or more Home Assistant Companion App phones to alert.
+      description: >
+        Select one or more Home Assistant Companion App phones to alert. Devices map to
+        notify.mobile_app_<device_name_slug>; if a phone was renamed after onboarding, ensure its
+        entity/device name still matches its mobile_app notify target.
       selector:
         device:
           integration: mobile_app
@@ -33,6 +37,18 @@ blueprint:
         Relative Home Assistant path to the view containing the Doorbell Card
         (e.g. /lovelace/doorbell?live=1).
       default: /lovelace/doorbell?live=1
+      selector:
+        text:
+    notification_title:
+      name: Notification Title
+      description: Title shown on phone alerts (useful when configuring multiple doorbells).
+      default: "Doorbell Ringing"
+      selector:
+        text:
+    notification_message:
+      name: Notification Message
+      description: Body text shown on phone alerts.
+      default: "Someone is at the door. Tap to open live view & talk."
       selector:
         text:
     cooldown_seconds:
@@ -48,23 +64,39 @@ blueprint:
 mode: single
 max_exceeded: silent
 
-trigger:
-  - platform: state
+triggers:
+  - trigger: state
     entity_id: !input doorbell_sensor
-    to: "on"
+    not_from:
+      - "unavailable"
+      - "unknown"
+    not_to:
+      - "unavailable"
+      - "unknown"
+      - "off"
 
-action:
+conditions:
+  - condition: template
+    value_template: >
+      {{ trigger.from_state is not none
+         and trigger.to_state is not none
+         and trigger.from_state.state != trigger.to_state.state }}
+
+actions:
   - variables:
       devices: !input notify_devices
       cam: !input camera_entity
       path: !input dashboard_path
+      alert_title: !input notification_title
+      alert_message: !input notification_message
   - repeat:
       for_each: "{{ devices }}"
       sequence:
         - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+          continue_on_error: true
           data:
-            title: "Doorbell Ringing"
-            message: "Someone is at the door. Tap to open live view & talk."
+            title: "{{ alert_title }}"
+            message: "{{ alert_message }}"
             data:
               # Android high-priority wake & channel
               ttl: 0

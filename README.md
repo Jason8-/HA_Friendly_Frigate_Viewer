@@ -3,19 +3,20 @@
 A **100% independent, Google Home / Nest-style** Lovelace custom card for Home Assistant + Frigate, built for public release via HACS.
 
 ## Features
-- **Live Camera Feed + Two-Way Audio**: Uses Home Assistant's native WebRTC (`camera/webrtc/offer`) with a configurable **Talk** button (**Tap to Toggle** or **Press & Hold**) and speaker mute toggle.
-- **Scrollable Event List & Recording-Aware Timeline**: Switch between a grouped event feed (`Today`, `Yesterday`, ...) and a vertical hour-by-hour timeline. Automatically detects whether Frigate has 24/7 continuous recordings enabled (showing 15-minute scrubbing slots) or event-only recordings (jumping cleanly between events).
-- **Calendar Date Picker**: Bottom-sheet calendar highlighting days with recorded Frigate events.
-- **Instant Clip Playback & Return to Live**: Tap any event or recording slot to switch the player to the recorded clip; tap **Live** to jump back to the live stream.
-- **Event Actions**: Retain/star important clips in Frigate (`frigate/event/retain`), or regenerate AI descriptions.
-- **Pre-populated Generative AI Descriptions (Optional)**: Uses Frigate's built-in GenAI description if present, or optionally sends missing events to Home Assistant's native **AI Task** or **Conversation Agent** in the background.
-- **Visual Setup Wizard**: Zero YAML or hardcoded keys required—configure camera, talk mode, doorbell sensor, and AI provider from the Home Assistant UI.
-- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) to send high-priority live-preview notifications to phones when the doorbell is pressed, deep-linking straight into `?live=1`.
+- **Live Camera Feed + Two-Way Audio**: Connects via Frigate's `go2rtc` WebRTC proxy for low-latency ONVIF backchannel two-way audio (or falls back to Home Assistant's native WebRTC / HLS stream), automatically detecting backchannel capability and hiding the **Talk** button when unavailable. Supports **Tap to Toggle** or **Press & Hold** modes and automatically pauses streams/microphone when backgrounded.
+- **Scrollable Event List & Recording-Aware Timeline**: Switch between a grouped event feed (`Today`, `Yesterday`, ...) with infinite scroll and dynamic date header tracking, or a vertical hour-by-hour timeline. Automatically detects whether Frigate has 24/7 continuous recordings enabled (showing 15-minute scrubbing slots) or event-only recordings.
+- **Search, Filters & Client Caching**: Instant local caching of recent events, inline text search by detection label/description/name, and label filter chips.
+- **Calendar Date Picker**: Swipeable/draggable bottom-sheet calendar highlighting days with recorded Frigate events for the selected camera.
+- **Pinch-to-Zoom, Fullscreen & Clip Scrubbing**: Pointer-anchored pinch/wheel/double-tap zoom and pan, native/pseudo fullscreen, timeline scrubbing, clip downloads, and configurable auto-return to Live after a clip ends.
+- **Event Actions**: Retain/star important clips in Frigate (`frigate/event/retain`), download MP4 clips, or regenerate AI descriptions (when using Home Assistant AI providers).
+- **Pre-populated Generative AI Descriptions (Optional)**: Displays Frigate's built-in GenAI description if present, or optionally sends missing events to Home Assistant's native **AI Task** or **Conversation Agent** in the background.
+- **Visual Setup Wizard**: Zero YAML or hardcoded keys required—configure camera, player, talk mode, doorbell sensor, and AI provider from the Home Assistant UI.
+- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) to send high-priority live-preview notifications to phones when a `binary_sensor` or `event` doorbell entity triggers, deep-linking straight into `?live=1`.
 
 ---
 
 ## Requirements
-- **Home Assistant** (2024.11+ recommended for native WebRTC `camera/webrtc/offer`)
+- **Home Assistant** (2024.11+ recommended for native WebRTC `camera/webrtc/offer` and `camera/webrtc/get_client_config`)
 - **Frigate** + the official **Frigate Home Assistant Integration** (`frigate-hass-integration`)
 - **HTTPS** (or `localhost`) for browser/app microphone access when using two-way audio
 - A camera configured with **go2rtc** backchannel audio in Frigate if using two-way talk
@@ -41,7 +42,7 @@ Or import manually via **Settings → Automations & Scenes → Blueprints → Im
 ```
 https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml
 ```
-Select your doorbell `binary_sensor`, Frigate `camera`, phone `notify` targets, and the dashboard path containing this card (e.g. `/lovelace/doorbell?live=1`).
+Select your doorbell `binary_sensor` or `event` entity, Frigate `camera`, phone `notify` targets, optional alert title/message, and the dashboard path containing this card (e.g. `/lovelace/doorbell?live=1`).
 
 ---
 
@@ -52,10 +53,18 @@ Select your doorbell `binary_sensor`, Frigate `camera`, phone `notify` targets, 
 | `doorbell_entity` | `string` | — | Optional `binary_sensor.*` or `event.*` for doorbell ring |
 | `frigate_camera_name` | `string` | Auto-inferred | Override if Frigate camera name differs from HA entity |
 | `frigate_instance_id` | `string` | Auto-discovered | Override if you run multiple Frigate instances |
-| `two_way_audio` | `boolean` | `true` | Enable WebRTC microphone `Talk` button |
+| `fill_height` | `boolean` | `true` | Fill available viewport height in dashboard view |
+| `aspect_ratio` | `string` | `'4 / 3'` | Video container aspect ratio CSS value (e.g. `'16 / 9'`) |
+| `live_player` | `'webrtc' \| 'ha_stream'` | `'webrtc'` | Live video player mode |
+| `go2rtc_url` | `string` | — | Optional direct `go2rtc` HTTP(S) base URL for WebRTC |
+| `ice_servers` | `RTCIceServer[]` | Auto / STUN fallback | Optional custom WebRTC STUN/TURN servers (YAML) |
+| `two_way_audio` | `boolean` | `true` | Enable WebRTC microphone `Talk` button when supported |
 | `talk_mode` | `'toggle' \| 'hold'` | `'toggle'` | Tap-to-toggle or press-and-hold to talk |
 | `default_muted` | `boolean` | `true` | Start live feed muted |
+| `clip_idle_return_seconds` | `number` | `30` | Return to live view N seconds after clip playback ends (`0` = off) |
 | `default_view` | `'list' \| 'timeline'` | `'list'` | Default history view |
+| `labels_filter` | `string[]` | All labels | Default Frigate detection labels filter |
+| `max_events` | `number` | `50` | Page size for Frigate event queries and infinite scroll |
 | `ai_provider` | `'none' \| 'frigate_genai' \| 'ha_ai_task' \| 'ha_conversation'` | `'none'` | Optional AI event description source |
 | `ai_entity` | `string` | — | Target `ai_task.*` or `conversation.*` entity |
 | `ai_prepopulate_limit` | `number` | `10` | Recent events to pre-populate with AI descriptions |
@@ -66,6 +75,7 @@ Select your doorbell `binary_sensor`, Frigate `camera`, phone `notify` targets, 
 ## Development
 ```bash
 npm install
+npm test
 npm run build
 ```
 The compiled bundle is written to `dist/ha-friendly-frigate-viewer_doorbell-card.js`.

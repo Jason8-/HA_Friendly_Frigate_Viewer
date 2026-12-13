@@ -2,9 +2,16 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, testing]
   pull_request:
     branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -13,6 +20,24 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-      - run: npm install
+          node-version: '22.14'
+          cache: 'npm'
+      - run: npm ci
+      - run: npm test
       - run: npm run build
+      - run: test -s dist/ha-friendly-frigate-viewer_doorbell-card.js
+      - name: Upload built bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ha-friendly-frigate-viewer_doorbell-card
+          path: dist/ha-friendly-frigate-viewer_doorbell-card.js
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: plugin
+          ignore: "brands images topics"

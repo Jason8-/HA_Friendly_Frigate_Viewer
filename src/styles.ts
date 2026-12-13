@@ -6,15 +6,18 @@ export const cardStyles = css`
     height: 100%;
     margin: 0;
     padding: 0;
-    --hffv-bg: #121316;
-    --hffv-surface: #1e2025;
-    --hffv-surface-active: #d3d5da;
-    --hffv-surface-active-text: #121316;
-    --hffv-text: #f1f3f4;
-    --hffv-text-muted: #9aa0a6;
-    --hffv-accent: #8ab4f8;
-    --hffv-live-green: #34a853;
-    --hffv-danger: #ea4335;
+    --hffv-pane-width: 390px;
+    --hffv-bg: var(--ha-card-background, var(--card-background-color, #121316));
+    --hffv-surface: var(--secondary-background-color, #1e2025);
+    --hffv-surface-active: rgba(138, 180, 248, 0.22);
+    --hffv-surface-active: color-mix(in srgb, var(--hffv-accent) 22%, var(--hffv-surface));
+    --hffv-surface-active-text: var(--hffv-text);
+    --hffv-surface-active-muted: var(--hffv-text-muted);
+    --hffv-text: var(--primary-text-color, #f1f3f4);
+    --hffv-text-muted: var(--secondary-text-color, #9aa0a6);
+    --hffv-accent: var(--primary-color, #8ab4f8);
+    --hffv-live-green: var(--success-color, #34a853);
+    --hffv-danger: var(--error-color, #ea4335);
     --hffv-pill-bg: rgba(20, 22, 26, 0.72);
     --hffv-radius: 16px;
     font-family: var(--ha-font-family-body, Roboto, system-ui, -apple-system, sans-serif);
@@ -28,7 +31,20 @@ export const cardStyles = css`
     position: relative;
     display: flex;
     flex-direction: column;
-    height: var(--hffv-card-height, calc(100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    height: var(
+      --hffv-card-height,
+      calc(
+        100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px)
+      )
+    );
+    height: var(
+      --hffv-card-height,
+      calc(
+        100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px)
+      )
+    );
     min-height: 460px;
   }
 
@@ -57,7 +73,9 @@ export const cardStyles = css`
     inset: 0;
     width: 100vw;
     height: 100vh;
+    height: 100dvh;
     max-height: 100vh;
+    max-height: 100dvh;
     aspect-ratio: auto;
     z-index: 9999;
     background: #000;
@@ -137,43 +155,6 @@ export const cardStyles = css`
     background: rgba(45, 48, 56, 0.9);
   }
 
-  .clip-scrubber {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 14px;
-    display: flex;
-    align-items: flex-end;
-    cursor: pointer;
-    z-index: 3;
-  }
-
-  .clip-scrubber-track {
-    width: 100%;
-    height: 3px;
-    background: rgba(255, 255, 255, 0.25);
-    position: relative;
-  }
-
-  .clip-scrubber-fill {
-    height: 100%;
-    background: #fff;
-    position: relative;
-  }
-
-  .clip-scrubber-thumb {
-    position: absolute;
-    right: -6px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
-  }
-
   .clip-controls-bar {
     position: absolute;
     left: 0;
@@ -248,7 +229,7 @@ export const cardStyles = css`
   }
 
   .date-btn:hover {
-    background: #2a2d34;
+    filter: brightness(1.08);
   }
 
   .toolbar-icons {
@@ -272,7 +253,7 @@ export const cardStyles = css`
 
   .tool-btn.active {
     background: var(--hffv-accent);
-    color: #121316;
+    color: var(--text-primary-color, #121316);
   }
 
   /* Filter Chips */
@@ -287,17 +268,18 @@ export const cardStyles = css`
   .filter-chip {
     background: var(--hffv-surface);
     color: var(--hffv-text-muted);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.08));
     border-radius: 999px;
     padding: 5px 12px;
     font-size: 12px;
     cursor: pointer;
     white-space: nowrap;
+    text-transform: capitalize;
   }
 
   .filter-chip.selected {
     background: var(--hffv-accent);
-    color: #121316;
+    color: var(--text-primary-color, #121316);
     border-color: transparent;
     font-weight: 600;
   }
@@ -309,7 +291,7 @@ export const cardStyles = css`
     margin: 0 14px 8px;
     padding: 6px 12px;
     background: var(--hffv-surface);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    border: 1px solid var(--divider-color, rgba(255, 255, 255, 0.1));
     border-radius: 12px;
     flex-shrink: 0;
   }
@@ -364,16 +346,17 @@ export const cardStyles = css`
     padding: 8px;
     margin-bottom: 10px;
     cursor: pointer;
-    transition: background 0.15s ease, transform 0.1s ease;
+    transition: filter 0.15s ease, background 0.15s ease, transform 0.1s ease;
   }
 
   .event-card:hover {
-    background: #272a30;
+    filter: brightness(1.06);
   }
 
   .event-card.selected {
     background: var(--hffv-surface-active);
     color: var(--hffv-surface-active-text);
+    filter: none;
   }
 
   .event-thumb {
@@ -416,7 +399,7 @@ export const cardStyles = css`
   }
 
   .event-card.selected .event-sub {
-    color: #44474e;
+    color: var(--hffv-surface-active-muted, var(--hffv-text-muted));
   }
 
   .event-more-btn {
@@ -425,8 +408,8 @@ export const cardStyles = css`
     padding: 0;
     border-radius: 50%;
     border: none;
-    background: #fff;
-    color: #121316;
+    background: var(--hffv-bg);
+    color: var(--hffv-text);
     display: grid;
     place-items: center;
     cursor: pointer;
@@ -479,8 +462,8 @@ export const cardStyles = css`
     padding: 0 20px;
     border-radius: 999px;
     border: none;
-    background: #f1f3f4;
-    color: #121316;
+    background: var(--primary-color, var(--hffv-accent, #03a9f4));
+    color: var(--text-primary-color, #ffffff);
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
@@ -493,20 +476,6 @@ export const cardStyles = css`
     color: #fff;
   }
 
-  .menu-circle-btn {
-    width: 46px;
-    height: 46px;
-    padding: 0;
-    border-radius: 50%;
-    border: none;
-    background: #f1f3f4;
-    color: #121316;
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
-  }
-
   /* Empty / Error states */
   .empty-state {
     text-align: center;
@@ -517,7 +486,8 @@ export const cardStyles = css`
 
   .banner-error {
     background: rgba(234, 67, 53, 0.18);
-    color: #f6aea9;
+    background: color-mix(in srgb, var(--hffv-danger) 18%, transparent);
+    color: var(--hffv-danger);
     padding: 8px 14px;
     font-size: 12px;
     text-align: center;
@@ -530,9 +500,22 @@ export const cardStyles = css`
 
   ha-card.wide {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 390px;
+    grid-template-columns: minmax(0, 1fr) var(--hffv-pane-width);
     grid-template-rows: 1fr;
-    height: var(--hffv-card-height, calc(100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
+    height: var(
+      --hffv-card-height,
+      calc(
+        100vh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px)
+      )
+    );
+    height: var(
+      --hffv-card-height,
+      calc(
+        100dvh - var(--header-height, 56px) - 24px - env(safe-area-inset-top, 0px) -
+          env(safe-area-inset-bottom, 0px)
+      )
+    );
   }
 
   ha-card.wide .video-stage {
@@ -543,13 +526,13 @@ export const cardStyles = css`
 
   ha-card.wide .history-pane {
     height: 100%;
-    border-left: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 1px solid var(--divider-color, rgba(255, 255, 255, 0.08));
   }
 
   ha-card.wide .floating-controls {
     left: auto;
     right: 0;
-    width: 390px;
+    width: var(--hffv-pane-width);
     justify-content: center;
     transform: none;
   }

@@ -8,6 +8,7 @@ import './editor';
 import {
   describeEventWithAi,
   discoverFrigateInstanceId,
+  exportFrigateRecording,
   fetchFrigateEvents,
   fetchFrigateEventsSummary,
   fetchFrigateRecordings,
@@ -143,6 +144,7 @@ export class FrigateDoorbellCard extends LitElement {
   private _unsubEvents: (() => Promise<void>) | null = null;
   private _initialized = false;
   private _aiCache = new Map<string, string>();
+  private _exportedEventIds = new Set<string>();
   private _aiQueueRunning = false;
   private _lastDoorbellState = '';
   private _lastCameraState: HassEntity | undefined;
@@ -309,6 +311,7 @@ export class FrigateDoorbellCard extends LitElement {
       this._recordings = [];
       this._activeDays = [];
       this._aiCache.clear();
+      this._exportedEventIds.clear();
       this._aiStatus = {};
       this._twoWaySupported = false;
       this._loadingNewer = false;
@@ -2014,11 +2017,62 @@ export class FrigateDoorbellCard extends LitElement {
     if (!this._instanceId) return;
     const nextRetain = !event.retain_indefinitely;
     try {
-      await retainFrigateEvent(this.hass, this._instanceId, event.id, nextRetain);
+      await retainFrigateEvent(
+        this.hass,
+        this._instanceId,
+        event.id,
+        nextRetain,
+        this._config.camera_entity,
+      );
       event.retain_indefinitely = nextRetain;
+      this._persistEventsCache();
       this.requestUpdate();
+
+      if (nextRetain && !this._exportedEventIds.has(event.id)) {
+        this._exportedEventIds.add(event.id);
+        const preSeconds = Math.max(0, Number(this._config.clip_pre_seconds ?? 5) || 0);
+        const postSeconds = Math.max(0, Number(this._config.clip_post_seconds ?? 5) || 0);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const { startTime, endTime } = computePaddedClipRange(
+          event.start_time,
+          event.end_time,
+          preSeconds,
+          postSeconds,
+          nowSec,
+        );
+        const label = event.sub_label ? `${event.label} (${event.sub_label})` : event.label;
+        const stamp = new Date(event.start_time * 1000)
+          .toISOString()
+          .replace('T', ' ')
+          .slice(0, 16);
+        const exportName = `${label} - ${stamp}`;
+        try {
+          await exportFrigateRecording(
+            this.hass,
+            this._config.camera_entity,
+            startTime,
+            endTime,
+            exportName,
+          );
+        } catch (exportErr) {
+          this._exportedEventIds.delete(event.id);
+          console.warn('[ha-friendly-frigate-viewer] Failed to export starred clip:', exportErr);
+          this._error = 'Clip starred, but failed to export to Frigate Exports.';
+          this._setManagedTimeout(() => {
+            if (this._error === 'Clip starred, but failed to export to Frigate Exports.') {
+              this._error = null;
+            }
+          }, AI_STATUS_RESET_MS);
+        }
+      }
     } catch (err) {
       console.warn('[ha-friendly-frigate-viewer] Failed to toggle retain:', err);
+      this._error = 'Failed to star clip in Frigate.';
+      this._setManagedTimeout(() => {
+        if (this._error === 'Failed to star clip in Frigate.') {
+          this._error = null;
+        }
+      }, AI_STATUS_RESET_MS);
     }
   }
 

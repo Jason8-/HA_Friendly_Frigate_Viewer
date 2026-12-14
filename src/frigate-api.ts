@@ -300,20 +300,58 @@ export async function subscribeFrigateEvents(
 }
 
 /**
- * Toggle retain/star flag on a Frigate event.
+ * Toggle retain/favorite flag on a Frigate event so it is excluded from regular cleanup.
+ * Prefers the `frigate.favorite_event` HA service and falls back to the `frigate/event/retain` WS command.
  */
 export async function retainFrigateEvent(
   hass: HomeAssistant,
   instanceId: string,
   eventId: string,
   retain: boolean,
+  cameraEntity?: string,
 ): Promise<void> {
+  if (cameraEntity) {
+    try {
+      await hass.callService(
+        'frigate',
+        'favorite_event',
+        { event_id: eventId, favorite: retain },
+        { entity_id: cameraEntity },
+      );
+      return;
+    } catch {
+      // Fall back to WS command if favorite_event service is unavailable
+    }
+  }
   await hass.callWS({
     type: 'frigate/event/retain',
     instance_id: instanceId,
     event_id: eventId,
     retain,
   });
+}
+
+/**
+ * Export a recorded clip range to Frigate's Exports via `frigate.export_recording`.
+ */
+export async function exportFrigateRecording(
+  hass: HomeAssistant,
+  cameraEntity: string,
+  startTimeSec: number,
+  endTimeSec: number,
+  name?: string,
+): Promise<void> {
+  await hass.callService(
+    'frigate',
+    'export_recording',
+    {
+      playback_factor: 'realtime',
+      start_time: new Date(startTimeSec * 1000).toISOString(),
+      end_time: new Date(endTimeSec * 1000).toISOString(),
+      ...(name ? { name } : {}),
+    },
+    { entity_id: cameraEntity },
+  );
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   buildTimelineItems,
   clampPan,
   computeNextNewerWindowEnd,
+  computePaddedClipRange,
   computeRecordingWindowForEvents,
   computeZoomAt,
   findFirstVisibleIndex,
@@ -147,6 +148,19 @@ test('buildTimelineItems generates slots even with zero events and handles large
   const largeItems = buildTimelineItems([makeEvent('e1', 1_700_000_050)], manyRecs, 900);
   assert.ok(largeItems.length > 200);
   assert.equal(largeItems[0].time >= largeItems[largeItems.length - 1].time, true);
+
+  // Recording slots must still be emitted for 15-minute windows that also contain events
+  const continuousRec: FrigateRecordingSegment[] = [
+    { id: 'c1', start_time: 0, end_time: 2700, duration: 2700, events: 2, motion: 10 },
+  ];
+  const withEvents = buildTimelineItems(
+    [makeEvent('e-712', 720), makeEvent('e-718', 1080)],
+    continuousRec,
+    900,
+  );
+  const slotStarts = withEvents.filter((it) => it.kind === 'slot').map((it) => it.time);
+  assert.deepEqual(slotStarts, [2700, 1800, 900, 0]);
+  assert.equal(withEvents.filter((it) => it.kind === 'event').length, 2);
 });
 
 test('mergeLatestEvents preserves paginated older events and updates recent page', () => {
@@ -304,4 +318,27 @@ test('computeRecordingWindowForEvents derives day, span-clamped, and fallback wi
   );
   assert.equal(spanned.before, nowSec);
   assert.equal(spanned.after, nowSec - 7 * 86400);
+});
+
+test('computePaddedClipRange applies pre/post padding and clamps bounds', () => {
+  assert.deepEqual(computePaddedClipRange(1000, 1020, 5, 5, 2000), {
+    startTime: 995,
+    endTime: 1025,
+  });
+
+  // Caps endTime at nowSec for recent events and handles in-progress (null end_time)
+  assert.deepEqual(computePaddedClipRange(1990, 1998, 5, 5, 2000), {
+    startTime: 1985,
+    endTime: 2000,
+  });
+  assert.deepEqual(computePaddedClipRange(1990, null, 5, 5, 2000), {
+    startTime: 1985,
+    endTime: 2000,
+  });
+
+  // Negative/NaN padding clamps to 0
+  assert.deepEqual(computePaddedClipRange(1000, 1010, -3, Number.NaN, 2000), {
+    startTime: 1000,
+    endTime: 1010,
+  });
 });

@@ -181,19 +181,12 @@ export function buildTimelineItems(
 
     if (Number.isFinite(minT) && Number.isFinite(maxT) && maxT >= minT) {
       const sortedRecs = [...recordings].sort((a, b) => a.start_time - b.start_time);
-      const eventBuckets = new Set<number>();
-      for (const ev of events) {
-        eventBuckets.add(Math.floor(ev.start_time / stepSeconds));
-      }
 
       const firstBucketStart = Math.floor(minT / stepSeconds) * stepSeconds;
       const lastBucketStart = Math.floor(maxT / stepSeconds) * stepSeconds;
       let recIdx = 0;
 
       for (let t = firstBucketStart; t <= lastBucketStart; t += stepSeconds) {
-        const bucket = Math.floor(t / stepSeconds);
-        if (eventBuckets.has(bucket)) continue;
-
         while (recIdx < sortedRecs.length && sortedRecs[recIdx].end_time < t) {
           recIdx += 1;
         }
@@ -208,7 +201,11 @@ export function buildTimelineItems(
     }
   }
 
-  items.sort((a, b) => b.time - a.time);
+  items.sort((a, b) => {
+    if (b.time !== a.time) return b.time - a.time;
+    if (a.kind === b.kind) return 0;
+    return a.kind === 'event' ? -1 : 1;
+  });
   return items;
 }
 
@@ -437,4 +434,27 @@ export function prependNewerEvents(
   if (uniqueNewer.length === 0) return [...existing];
   uniqueNewer.sort((a, b) => b.start_time - a.start_time);
   return [...uniqueNewer, ...existing];
+}
+
+/**
+ * Compute padded `[startTime, endTime]` (epoch seconds) for an event clip.
+ * Clamps `preSeconds` / `postSeconds` to `>= 0` and caps `endTime` at `nowSec`
+ * when `nowSec` is past `startTime`.
+ */
+export function computePaddedClipRange(
+  eventStartTime: number,
+  eventEndTime: number | null | undefined,
+  preSeconds: number,
+  postSeconds: number,
+  nowSec: number,
+): { startTime: number; endTime: number } {
+  const pre = Number.isFinite(preSeconds) ? Math.max(0, preSeconds) : 0;
+  const post = Number.isFinite(postSeconds) ? Math.max(0, postSeconds) : 0;
+  const startTime = Math.max(0, eventStartTime - pre);
+  const rawEnd =
+    eventEndTime != null && Number.isFinite(eventEndTime)
+      ? Math.max(eventStartTime, eventEndTime) + post
+      : Math.max(eventStartTime, nowSec);
+  const endTime = nowSec > startTime ? Math.min(rawEnd, nowSec) : rawEnd;
+  return { startTime, endTime: Math.max(startTime, endTime) };
 }

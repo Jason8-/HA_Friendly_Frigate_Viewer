@@ -107,6 +107,14 @@ export class FrigateDoorbellCardEditor extends LitElement {
         selector: { number: { min: 0, max: 600, step: 5, mode: 'box' } },
       },
       {
+        name: 'clip_pre_seconds',
+        selector: { number: { min: 0, max: 60, step: 1, mode: 'box' } },
+      },
+      {
+        name: 'clip_post_seconds',
+        selector: { number: { min: 0, max: 60, step: 1, mode: 'box' } },
+      },
+      {
         name: 'default_view',
         selector: {
           select: {
@@ -174,6 +182,8 @@ export class FrigateDoorbellCardEditor extends LitElement {
       talk_mode: 'Talk Button Behavior',
       default_muted: 'Start Live Feed Muted',
       clip_idle_return_seconds: 'Return to Live After Clip Ends (Seconds, 0 = Off)',
+      clip_pre_seconds: 'Event Clip Pre-Roll (Seconds Before Event, Default 5)',
+      clip_post_seconds: 'Event Clip Post-Roll (Seconds After Event, Default 5)',
       default_view: 'Default History View',
       ai_provider: 'Generative AI Descriptions',
       ai_entity: 'Home Assistant AI / Conversation Entity',

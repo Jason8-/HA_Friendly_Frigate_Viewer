@@ -6,9 +6,11 @@ import type { FrigateEvent, FrigateRecordingSegment, HomeAssistant } from '../ty
 import {
   buildTimelineItems,
   formatDayHeader,
+  formatEventDescription,
   formatEventSpeed,
   formatHourLabel,
   formatShortTime,
+  getEventLicensePlate,
   toLocalIsoDate,
   type RecordingSlot,
   type TimelineItem,
@@ -273,6 +275,10 @@ export class FdcTimelineView extends LitElement {
               ev.data?.average_estimated_speed,
               this.hass?.config?.unit_system?.length,
             );
+            const titleText = formatEventDescription(
+              ev.data?.description ?? ev._aiDescription ?? ev.label,
+              getEventLicensePlate(ev),
+            );
 
             return html`
               <div
@@ -297,7 +303,7 @@ export class FdcTimelineView extends LitElement {
                     ${speedLabel ? html`<span class="thumb-speed-pill">${speedLabel}</span>` : null}
                   </div>
                   <div class="meta">
-                    <div class="title">${ev.data?.description ?? ev._aiDescription ?? ev.label}</div>
+                    <div class="title">${titleText}</div>
                     <div class="time">${timeStr}</div>
                   </div>
                 </div>

@@ -18,7 +18,9 @@ import {
   findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
+  formatEventDescription,
   formatEventSpeed,
+  getEventLicensePlate,
   getMinYearMonth,
   mergeLatestEvents,
   parseDeepLinkParams,
@@ -372,4 +374,38 @@ test('formatEventSpeed formats positive speeds with HA unit system and omits una
   assert.equal(formatEventSpeed(24.4, 'mi'), '24 mph');
   assert.equal(formatEventSpeed(38.6, 'km'), '39 km/h');
   assert.equal(formatEventSpeed(15), '15 km/h');
+});
+
+test('getEventLicensePlate and formatEventDescription handle LPR plates cleanly', () => {
+  assert.equal(getEventLicensePlate({}), null);
+  assert.equal(getEventLicensePlate({ recognized_license_plate: '  ' }), null);
+  assert.equal(getEventLicensePlate({ recognized_license_plate: 'ABC123' }), 'ABC123');
+  assert.equal(
+    getEventLicensePlate({
+      recognized_license_plate: 'OLD111',
+      data: { recognized_license_plate: 'XYZ789' },
+    }),
+    'XYZ789',
+  );
+
+  assert.equal(formatEventDescription('', null), '');
+  assert.equal(formatEventDescription('', 'XYZ789'), 'Plate: XYZ789');
+  assert.equal(
+    formatEventDescription('White truck driving by.', 'XYZ789'),
+    'White truck driving by. · Plate: XYZ789',
+  );
+  assert.equal(
+    formatEventDescription('White truck with plate xyz789 driving by.', 'XYZ789'),
+    'White truck with plate xyz789 driving by.',
+  );
+
+  const parsedLpr = parseEventSubscriptionPayload({
+    type: 'update',
+    after: {
+      id: 'ev-lpr',
+      camera: 'driveway',
+      data: { recognized_license_plate: 'LPR999' },
+    },
+  });
+  assert.equal(parsedLpr?.recognizedLicensePlate, 'LPR999');
 });

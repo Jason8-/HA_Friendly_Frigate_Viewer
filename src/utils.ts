@@ -241,6 +241,7 @@ export interface ParsedEventSubPayload {
   falsePositive?: boolean;
   subLabel?: string | null;
   description?: string;
+  recognizedLicensePlate?: string | null;
 }
 
 /**
@@ -301,6 +302,14 @@ export function parseEventSubscriptionPayload(msg: unknown): ParsedEventSubPaylo
         ? (typeof after.sub_label === 'string' ? after.sub_label : null)
         : undefined,
     description: typeof data?.description === 'string' ? data.description : undefined,
+    recognizedLicensePlate:
+      data && 'recognized_license_plate' in data
+        ? (typeof data.recognized_license_plate === 'string' ? data.recognized_license_plate : null)
+        : after && 'recognized_license_plate' in after
+          ? (typeof after.recognized_license_plate === 'string'
+              ? after.recognized_license_plate
+              : null)
+          : undefined,
   };
 }
 
@@ -487,4 +496,31 @@ export function formatEventSpeed(
   }
   const unit = lengthUnit === 'mi' ? 'mph' : 'km/h';
   return `${Math.round(speed)} ${unit}`;
+}
+
+/**
+ * Extract a recognized license plate string from either `event.data.recognized_license_plate`
+ * or top-level `event.recognized_license_plate`, returning `null` when absent or blank.
+ */
+export function getEventLicensePlate(
+  event: Pick<FrigateEvent, 'recognized_license_plate' | 'data'>,
+): string | null {
+  const raw = event.data?.recognized_license_plate ?? event.recognized_license_plate;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Combine an event description/title with a recognized license plate without duplicating it.
+ */
+export function formatEventDescription(
+  baseDescription: string | null | undefined,
+  licensePlate: string | null,
+): string {
+  const base = (baseDescription ?? '').trim();
+  if (!licensePlate) return base;
+  if (!base) return `Plate: ${licensePlate}`;
+  if (base.toLowerCase().includes(licensePlate.toLowerCase())) return base;
+  return `${base} · Plate: ${licensePlate}`;
 }

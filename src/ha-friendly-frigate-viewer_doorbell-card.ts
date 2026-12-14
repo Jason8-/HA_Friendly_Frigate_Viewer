@@ -40,8 +40,10 @@ import {
   findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
+  formatEventDescription,
   formatEventSpeed,
   formatShortTime,
+  getEventLicensePlate,
   mergeLatestEvents,
   parseDeepLinkParams,
   parseEventSubscriptionPayload,
@@ -77,6 +79,7 @@ interface PreparedEventDisplay {
   endTime: number | null;
   aiText: string;
   subLabel: string;
+  licensePlate: string | null;
   instanceId: string;
   speedLabel: string | null;
   speedKey: string;
@@ -578,8 +581,10 @@ export class FrigateDoorbellCard extends LitElement {
       this._eventDisplayCache.clear();
       this._displayCacheDayKey = todayIso;
     }
-    const aiText = ev.data?.description ?? ev._aiDescription ?? '';
+    const rawAiText = ev.data?.description ?? ev._aiDescription ?? '';
     const subLabel = ev.sub_label ?? '';
+    const licensePlate = getEventLicensePlate(ev);
+    const aiText = formatEventDescription(rawAiText, licensePlate);
     const instanceId = this._instanceId ?? '';
     const speedVal = ev.data?.average_estimated_speed ?? null;
     const lengthUnit = this.hass?.config?.unit_system?.length ?? '';
@@ -591,6 +596,7 @@ export class FrigateDoorbellCard extends LitElement {
       cached.endTime === (ev.end_time ?? null) &&
       cached.aiText === aiText &&
       cached.subLabel === subLabel &&
+      cached.licensePlate === licensePlate &&
       cached.instanceId === instanceId &&
       cached.speedKey === speedKey
     ) {
@@ -602,11 +608,14 @@ export class FrigateDoorbellCard extends LitElement {
       shortTime: formatShortTime(ev.start_time),
       durationLabel: this._formatDuration(ev),
       thumbUrl: instanceId ? getEventThumbnailUrl(this.hass, instanceId, ev.id) : '',
-      searchText: [ev.label, subLabel, aiText, ev.zones.join(' ')].join(' ').toLowerCase(),
+      searchText: [ev.label, subLabel, licensePlate ?? '', aiText, ev.zones.join(' ')]
+        .join(' ')
+        .toLowerCase(),
       startTime: ev.start_time,
       endTime: ev.end_time ?? null,
       aiText,
       subLabel,
+      licensePlate,
       instanceId,
       speedLabel: formatEventSpeed(speedVal, lengthUnit),
       speedKey,
@@ -760,6 +769,8 @@ export class FrigateDoorbellCard extends LitElement {
           (parsed.hasClip === undefined || parsed.hasClip === existing.has_clip) &&
           (parsed.subLabel === undefined || parsed.subLabel === (existing.sub_label ?? null)) &&
           (parsed.description === undefined || parsed.description === existing.data?.description) &&
+          (parsed.recognizedLicensePlate === undefined ||
+            parsed.recognizedLicensePlate === getEventLicensePlate(existing)) &&
           parsed.endTime === null
         ) {
           return;

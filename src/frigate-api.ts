@@ -504,9 +504,12 @@ export async function describeEventWithAi(
   }
 
   const zonesText = event.zones?.length ? ` in zone(s): ${event.zones.join(', ')}` : '';
+  const plate =
+    (event.data?.recognized_license_plate ?? event.recognized_license_plate)?.trim() || '';
+  const plateText = plate ? `, license plate: ${plate}` : '';
   const prompt =
     customPrompt?.trim() ||
-    `Summarize this security camera detection concisely in one sentence. Object: ${event.label}${event.sub_label ? ` (${event.sub_label})` : ''}${zonesText}.`;
+    `Summarize this security camera detection concisely in one sentence. Object: ${event.label}${event.sub_label ? ` (${event.sub_label})` : ''}${plateText}${zonesText}.`;
 
   try {
     if (provider === 'ha_ai_task') {

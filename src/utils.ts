@@ -524,3 +524,16 @@ export function formatEventDescription(
   if (base.toLowerCase().includes(licensePlate.toLowerCase())) return base;
   return `${base} · Plate: ${licensePlate}`;
 }
+
+/**
+ * Resolve the clip duration (seconds) for the player scrubber, preferring a known
+ * `expectedDuration` (e.g. padded pre/post-roll range) while HLS segments buffer.
+ */
+export function resolveClipDisplayDuration(
+  videoDuration: number,
+  expectedDuration: number,
+): number {
+  const safeVideo = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : 0;
+  const safeExpected = Number.isFinite(expectedDuration) && expectedDuration > 0 ? expectedDuration : 0;
+  return safeExpected > 0 ? Math.max(safeExpected, safeVideo) : safeVideo;
+}

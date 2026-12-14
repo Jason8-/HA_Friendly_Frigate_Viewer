@@ -26,6 +26,7 @@ import {
   parseDeepLinkParams,
   parseEventSubscriptionPayload,
   prependNewerEvents,
+  resolveClipDisplayDuration,
   toLocalIsoDate,
 } from '../src/utils.ts';
 import { sdpAnswerAcceptsAudio } from '../src/webrtc-player.ts';
@@ -408,4 +409,12 @@ test('getEventLicensePlate and formatEventDescription handle LPR plates cleanly'
     },
   });
   assert.equal(parsedLpr?.recognizedLicensePlate, 'LPR999');
+});
+
+test('resolveClipDisplayDuration preserves expected padded duration while HLS buffers', () => {
+  assert.equal(resolveClipDisplayDuration(0, 12), 12);
+  assert.equal(resolveClipDisplayDuration(2.4, 12), 12);
+  assert.equal(resolveClipDisplayDuration(14.2, 12), 14.2);
+  assert.equal(resolveClipDisplayDuration(8.5, 0), 8.5);
+  assert.equal(resolveClipDisplayDuration(Number.NaN, Number.NaN), 0);
 });

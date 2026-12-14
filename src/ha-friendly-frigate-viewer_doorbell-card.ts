@@ -48,6 +48,7 @@ import {
   parseDeepLinkParams,
   parseEventSubscriptionPayload,
   prependNewerEvents,
+  resolveClipDisplayDuration,
   toLocalIsoDate,
   type RecordingSlot,
 } from './utils';
@@ -134,6 +135,7 @@ export class FrigateDoorbellCard extends LitElement {
   @state() private _clipPaused = false;
   private _clipCurrentTime = 0;
   private _clipDuration = 0;
+  private _expectedClipDuration = 0;
   private _clipSeeking = false;
   @state() private _isFullscreen = false;
   @state() private _pseudoFullscreen = false;
@@ -1583,7 +1585,7 @@ export class FrigateDoorbellCard extends LitElement {
 
   private _syncClipControlsDom(currentTime: number, duration: number): void {
     const safeCurrent = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
-    const safeDuration = Number.isFinite(duration) && duration >= 0 ? duration : 0;
+    const safeDuration = resolveClipDisplayDuration(duration, this._expectedClipDuration);
     this._clipCurrentTime = safeCurrent;
     this._clipDuration = safeDuration;
 
@@ -1613,6 +1615,7 @@ export class FrigateDoorbellCard extends LitElement {
     }
     this._clipPaused = false;
     this._clipSeeking = false;
+    this._expectedClipDuration = 0;
     this._syncClipControlsDom(0, 0);
   }
 
@@ -1670,7 +1673,11 @@ export class FrigateDoorbellCard extends LitElement {
     }
   }
 
-  private async _attachClipPlayer(url: string, mimeType = ''): Promise<void> {
+  private async _attachClipPlayer(
+    url: string,
+    mimeType = '',
+    expectedDuration = 0,
+  ): Promise<void> {
     const clipSeq = ++this._clipLoadSeq;
     await this.updateComplete;
     if (clipSeq !== this._clipLoadSeq || !this.isConnected) return;
@@ -1678,6 +1685,11 @@ export class FrigateDoorbellCard extends LitElement {
     if (!video || !url) return;
 
     this._destroyClipResources();
+    this._expectedClipDuration =
+      Number.isFinite(expectedDuration) && expectedDuration > 0 ? expectedDuration : 0;
+    if (this._expectedClipDuration > 0) {
+      this._syncClipControlsDom(0, this._expectedClipDuration);
+    }
     this._error = null;
     const isHls =
       url.includes('.m3u8') || mimeType.toLowerCase().includes('mpegurl');
@@ -1699,6 +1711,14 @@ export class FrigateDoorbellCard extends LitElement {
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         if (clipSeq !== this._clipLoadSeq) return;
         void video.play().catch(() => {});
+      });
+      hls.on(Hls.Events.LEVEL_LOADED, (_ev, data) => {
+        if (clipSeq !== this._clipLoadSeq) return;
+        const total = data.details?.totalduration;
+        if (!data.details?.live && typeof total === 'number' && Number.isFinite(total) && total > 0) {
+          this._expectedClipDuration = total;
+          this._syncClipControlsDom(this._clipCurrentTime, total);
+        }
       });
       hls.on(Hls.Events.ERROR, (_ev, data) => {
         if (clipSeq !== this._clipLoadSeq) return;
@@ -1761,8 +1781,9 @@ export class FrigateDoorbellCard extends LitElement {
           startTime,
           endTime,
         );
+        const expectedDuration = Math.max(0, Math.floor(endTime) - Math.floor(startTime));
         if (this._selectedEvent?.id === event.id) {
-          await this._attachClipPlayer(url, 'application/x-mpegURL');
+          await this._attachClipPlayer(url, 'application/x-mpegURL', expectedDuration);
         }
       } else {
         const resolved = await resolveEventClipUrl(
@@ -1804,7 +1825,8 @@ export class FrigateDoorbellCard extends LitElement {
         slot.startTime,
         slot.endTime,
       );
-      await this._attachClipPlayer(url, 'application/x-mpegURL');
+      const expectedDuration = Math.max(0, Math.floor(slot.endTime) - Math.floor(slot.startTime));
+      await this._attachClipPlayer(url, 'application/x-mpegURL', expectedDuration);
     }
   }
 

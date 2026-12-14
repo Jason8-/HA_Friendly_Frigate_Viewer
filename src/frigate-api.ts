@@ -332,6 +332,20 @@ export async function retainFrigateEvent(
 }
 
 /**
+ * Format an epoch timestamp (seconds) as local `YYYY-MM-DD HH:MM:SS` for Frigate HA services.
+ */
+export function formatFrigateServiceDateTime(epochSec: number): string {
+  const d = new Date(epochSec * 1000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
+}
+
+/**
  * Export a recorded clip range to Frigate's Exports via `frigate.export_recording`.
  */
 export async function exportFrigateRecording(
@@ -346,8 +360,8 @@ export async function exportFrigateRecording(
     'export_recording',
     {
       playback_factor: 'realtime',
-      start_time: new Date(startTimeSec * 1000).toISOString(),
-      end_time: new Date(endTimeSec * 1000).toISOString(),
+      start_time: formatFrigateServiceDateTime(startTimeSec),
+      end_time: formatFrigateServiceDateTime(endTimeSec),
       ...(name ? { name } : {}),
     },
     { entity_id: cameraEntity },

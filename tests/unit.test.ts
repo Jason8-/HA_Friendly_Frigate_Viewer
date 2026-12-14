@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatFrigateServiceDateTime,
   inferFrigateCameraName,
   orderGo2RtcEndpoints,
   parseWsArray,
@@ -239,6 +240,9 @@ test('date and clip clock formatting helpers produce consistent local outputs', 
   assert.equal(formatClipClock(0), '0:00');
   assert.equal(formatClipClock(65), '1:05');
   assert.equal(formatClipClock(Number.NaN), '0:00');
+
+  const dtEpoch = Math.floor(new Date(2026, 11, 13, 20, 5, 9).getTime() / 1000);
+  assert.equal(formatFrigateServiceDateTime(dtEpoch), '2026-12-13 20:05:09');
 });
 
 test('computeNextNewerWindowEnd advances through activeDays and clamps to nowSec', () => {

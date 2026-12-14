@@ -20,6 +20,7 @@ import {
   formatDayHeader,
   getMinYearMonth,
   mergeLatestEvents,
+  parseDeepLinkParams,
   parseEventSubscriptionPayload,
   prependNewerEvents,
   toLocalIsoDate,
@@ -345,4 +346,18 @@ test('computePaddedClipRange applies pre/post padding and clamps bounds', () => 
     startTime: 1000,
     endTime: 1010,
   });
+});
+
+test('parseDeepLinkParams extracts live and event deep-link params cleanly', () => {
+  assert.deepEqual(parseDeepLinkParams(''), { live: false, eventId: null });
+  assert.deepEqual(parseDeepLinkParams('?live=1'), { live: true, eventId: null });
+  assert.deepEqual(parseDeepLinkParams('?event=1797211116.55058-y4e3px'), {
+    live: false,
+    eventId: '1797211116.55058-y4e3px',
+  });
+  assert.deepEqual(parseDeepLinkParams('?live=1&event=abc-123'), {
+    live: true,
+    eventId: 'abc-123',
+  });
+  assert.deepEqual(parseDeepLinkParams('?event=%20%20'), { live: false, eventId: null });
 });

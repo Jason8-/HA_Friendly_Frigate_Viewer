@@ -458,3 +458,18 @@ export function computePaddedClipRange(
   const endTime = nowSec > startTime ? Math.min(rawEnd, nowSec) : rawEnd;
   return { startTime, endTime: Math.max(startTime, endTime) };
 }
+
+/**
+ * Parse `?live=1` and `?event=<id>` deep-link parameters from a URL query string.
+ */
+export function parseDeepLinkParams(search: string): {
+  live: boolean;
+  eventId: string | null;
+} {
+  const params = new URLSearchParams(search);
+  const rawEvent = params.get('event')?.trim() ?? '';
+  return {
+    live: params.get('live') === '1',
+    eventId: rawEvent.length > 0 ? rawEvent : null,
+  };
+}

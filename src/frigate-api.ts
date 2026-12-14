@@ -215,6 +215,30 @@ export async function fetchFrigateEvents(
   return parseWsArray<FrigateEvent>(result);
 }
 
+/**
+ * Fetch a single Frigate event by ID via Home Assistant's authenticated Frigate proxy.
+ */
+export async function fetchFrigateEventById(
+  hass: HomeAssistant,
+  instanceId: string,
+  eventId: string,
+): Promise<FrigateEvent | null> {
+  try {
+    const accessToken = hass?.auth?.data?.access_token;
+    const url = hass.hassUrl(
+      `/api/frigate/${encodeURIComponent(instanceId)}/events/${encodeURIComponent(eventId)}`,
+    );
+    const resp = await fetch(url, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as FrigateEvent | null;
+    return data && typeof data.id === 'string' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 const SUMMARY_CACHE_TTL_MS = 60_000;
 const summaryCache = new Map<
   string,

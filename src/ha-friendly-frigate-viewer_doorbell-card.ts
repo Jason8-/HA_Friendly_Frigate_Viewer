@@ -9,6 +9,7 @@ import {
   describeEventWithAi,
   discoverFrigateInstanceId,
   exportFrigateRecording,
+  fetchFrigateEventById,
   fetchFrigateEvents,
   fetchFrigateEventsSummary,
   fetchFrigateRecordings,
@@ -41,6 +42,7 @@ import {
   formatDayHeader,
   formatShortTime,
   mergeLatestEvents,
+  parseDeepLinkParams,
   parseEventSubscriptionPayload,
   prependNewerEvents,
   toLocalIsoDate,
@@ -158,6 +160,7 @@ export class FrigateDoorbellCard extends LitElement {
   private _liveStreamSeq = 0;
   private _clipLoadSeq = 0;
   private _lastGo2RtcInspectAt = 0;
+  private _lastHandledDeepLinkEventId: string | null = null;
 
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
@@ -478,8 +481,14 @@ export class FrigateDoorbellCard extends LitElement {
     }
     if (this._initialized && this.hass && this._config) {
       this._backgrounded = false;
-      this._switchToLive();
-      void this._ensureLiveStream();
+      const { eventId } = parseDeepLinkParams(window.location.search);
+      if (eventId && eventId !== this._lastHandledDeepLinkEventId) {
+        this._lastHandledDeepLinkEventId = eventId;
+        void this._openDeepLinkEvent(eventId);
+      } else {
+        this._switchToLive();
+        void this._ensureLiveStream();
+      }
       if (!this._hasNewerEvents) {
         void this._mergeLatestEvents();
       }
@@ -643,12 +652,43 @@ export class FrigateDoorbellCard extends LitElement {
     this._availableLabels = [...DEFAULT_LABELS, ...dynamic];
   }
 
+  private async _openDeepLinkEvent(eventId: string): Promise<void> {
+    if (!this._instanceId) return;
+    const cameraName = this._getCameraName();
+    let target = this._events.find((ev) => ev.id === eventId) ?? null;
+
+    if (!target) {
+      const fetched = await fetchFrigateEventById(this.hass, this._instanceId, eventId);
+      if (fetched && (!fetched.camera || fetched.camera === cameraName)) {
+        target = fetched;
+      }
+    }
+
+    if (!this.isConnected) return;
+
+    if (!target || !target.has_clip) {
+      this._switchToLive();
+      void this._ensureLiveStream();
+      if (target && !target.has_clip) {
+        this._error = 'Event clip is not available.';
+        this._setManagedTimeout(() => {
+          if (this._error === 'Event clip is not available.') {
+            this._error = null;
+          }
+        }, AI_STATUS_RESET_MS);
+      }
+      return;
+    }
+
+    await this._selectEvent(target);
+  }
+
   private async _bootstrap(): Promise<void> {
     this._error = null;
 
-    // Support deep-link query params from doorbell notifications (?live=1)
-    const params = new URLSearchParams(window.location.search);
-    if (params.get('live') === '1') {
+    // Support deep-link query params from notifications (?live=1 or ?event=<event_id>)
+    const { live, eventId } = parseDeepLinkParams(window.location.search);
+    if (live && !eventId) {
       this._selectedEvent = null;
       this._selectedRecording = null;
       this._muted = false;
@@ -680,7 +720,13 @@ export class FrigateDoorbellCard extends LitElement {
     }
 
     this._instanceId = instanceId;
-    await Promise.all([this._loadEvents(), this._loadSummary(), this._ensureLiveStream()]);
+    if (eventId) {
+      this._lastHandledDeepLinkEventId = eventId;
+      await Promise.all([this._loadEvents(), this._loadSummary()]);
+      await this._openDeepLinkEvent(eventId);
+    } else {
+      await Promise.all([this._loadEvents(), this._loadSummary(), this._ensureLiveStream()]);
+    }
 
     try {
       this._unsubEvents = await subscribeFrigateEvents(this.hass, instanceId, (msg) => {

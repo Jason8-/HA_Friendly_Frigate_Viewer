@@ -2,6 +2,12 @@
 
 A **100% independent, Google Home / Nest-style** Lovelace custom card for Home Assistant + Frigate, built for public release via HACS.
 
+## Desktop/Widescreen View
+![Desktop/Widescreen View](https://github.com/user-attachments/assets/74120e42-171b-48ac-955f-83f74e34e786)
+
+## Mobile/Narrowscreen View
+![Mobile/Narrowscreen View](https://github.com/user-attachments/assets/b0ab7411-f10d-4d42-9b2d-02e68aa658c2)
+
 ## Features
 - **Live Camera Feed + Two-Way Audio**: Connects via Frigate's `go2rtc` WebRTC proxy for low-latency ONVIF backchannel two-way audio (or falls back to Home Assistant's native WebRTC / HLS stream), automatically detecting backchannel capability and hiding the **Talk** button when unavailable. Supports **Tap to Toggle** or **Press & Hold** modes and automatically pauses streams/microphone when backgrounded.
 - **Scrollable Event List & Recording-Aware Timeline**: Switch between a grouped event feed (`Today`, `Yesterday`, ...) with infinite scroll and dynamic date header tracking, or a vertical hour-by-hour timeline. Automatically detects whether Frigate has 24/7 continuous recordings enabled (showing 15-minute scrubbing slots) or event-only recordings.
@@ -11,7 +17,7 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 - **Event Actions**: Retain/star important clips in Frigate (`frigate/event/retain`), download MP4 clips, or regenerate AI descriptions (when using Home Assistant AI providers).
 - **Pre-populated Generative AI Descriptions (Optional)**: Displays Frigate's built-in GenAI description if present, or optionally sends missing events to Home Assistant's native **AI Task** or **Conversation Agent** in the background.
 - **Visual Setup Wizard**: Zero YAML or hardcoded keys required—configure camera, player, talk mode, doorbell sensor, and AI provider from the Home Assistant UI.
-- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) to send high-priority live-preview notifications to phones when a `binary_sensor` or `event` doorbell entity triggers, deep-linking straight into `?live=1`.
+- **Doorbell Notification Blueprint**: Companion blueprint available in [HA-Friendly-Frigate-Doorbell-Notification](https://github.com/Jason8-/HA-Friendly-Frigate-Doorbell-Notification) to send high-priority live-preview notifications to phones when a `binary_sensor` or `event` doorbell entity triggers, deep-linking straight into `?live=1`.
 
 ---
 
@@ -30,17 +36,20 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 
 2. Install **HA Friendly Frigate Viewer** and reload your browser.
 3. Add a new card to any dashboard, search for **HA Friendly Frigate Viewer: Doorbell Card** (or `custom:ha-friendly-frigate-viewer_doorbell-card`), and use the visual Setup Wizard.
+Note: For a full-screen, screen-adaptive view, create a new Lovelace view as a "Panel (single card)".
 
 ---
 
 ## Doorbell Phone Notifications (Blueprint)
-Click the button below to import [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) directly into Home Assistant:
+The doorbell notification blueprint is maintained in its own repository: **[HA-Friendly-Frigate-Doorbell-Notification](https://github.com/Jason8-/HA-Friendly-Frigate-Doorbell-Notification)**.
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA_Friendly_Frigate_Viewer%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fha-friendly-frigate-viewer_doorbell-call.yaml)
+Click the button below to import [`ha-friendly-frigate-viewer_doorbell-call.yaml`](https://github.com/Jason8-/HA-Friendly-Frigate-Doorbell-Notification/blob/main/ha-friendly-frigate-viewer_doorbell-call.yaml) directly into Home Assistant:
+
+[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA-Friendly-Frigate-Doorbell-Notification%2Fblob%2Fmain%2Fha-friendly-frigate-viewer_doorbell-call.yaml)
 
 Or import manually via **Settings → Automations & Scenes → Blueprints → Import Blueprint**:
 ```
-https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml
+https://github.com/Jason8-/HA-Friendly-Frigate-Doorbell-Notification/blob/main/ha-friendly-frigate-viewer_doorbell-call.yaml
 ```
 Select your doorbell `binary_sensor` or `event` entity, Frigate `camera`, phone `notify` targets, optional alert title/message, and the dashboard path containing this card (e.g. `/lovelace/doorbell?live=1`).
 

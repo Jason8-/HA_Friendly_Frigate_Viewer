@@ -69,6 +69,8 @@ export interface FrigateDoorbellCardConfig {
   labels_filter?: string[];
   max_events?: number;
   clip_idle_return_seconds?: number;
+  clip_pre_seconds?: number;
+  clip_post_seconds?: number;
   ice_servers?: RTCIceServer[];
 }
 

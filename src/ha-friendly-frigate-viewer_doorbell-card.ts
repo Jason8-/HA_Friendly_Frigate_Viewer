@@ -32,6 +32,7 @@ import type {
 import {
   clampPan,
   computeNextNewerWindowEnd,
+  computePaddedClipRange,
   computeRecordingWindowForEvents,
   computeZoomAt,
   findFirstVisibleIndex,
@@ -259,6 +260,8 @@ export class FrigateDoorbellCard extends LitElement {
       ai_provider: 'none',
       ai_prepopulate_limit: 10,
       clip_idle_return_seconds: 30,
+      clip_pre_seconds: 5,
+      clip_post_seconds: 5,
     };
   }
 
@@ -279,6 +282,8 @@ export class FrigateDoorbellCard extends LitElement {
       ai_prepopulate_limit: 10,
       max_events: 50,
       clip_idle_return_seconds: 30,
+      clip_pre_seconds: 5,
+      clip_post_seconds: 5,
       ...config,
     };
 
@@ -1668,14 +1673,38 @@ export class FrigateDoorbellCard extends LitElement {
 
     if (this._instanceId) {
       const cameraName = this._getCameraName();
-      const resolved = await resolveEventClipUrl(
-        this.hass,
-        this._instanceId,
-        cameraName,
-        event.id,
-      );
-      if (this._selectedEvent?.id === event.id) {
-        await this._attachClipPlayer(resolved.url, resolved.mimeType);
+      const preSeconds = Math.max(0, Number(this._config.clip_pre_seconds ?? 5) || 0);
+      const postSeconds = Math.max(0, Number(this._config.clip_post_seconds ?? 5) || 0);
+
+      if (preSeconds > 0 || postSeconds > 0) {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const { startTime, endTime } = computePaddedClipRange(
+          event.start_time,
+          event.end_time,
+          preSeconds,
+          postSeconds,
+          nowSec,
+        );
+        const url = getRecordingClipUrl(
+          this.hass,
+          this._instanceId,
+          cameraName,
+          startTime,
+          endTime,
+        );
+        if (this._selectedEvent?.id === event.id) {
+          await this._attachClipPlayer(url, 'application/x-mpegURL');
+        }
+      } else {
+        const resolved = await resolveEventClipUrl(
+          this.hass,
+          this._instanceId,
+          cameraName,
+          event.id,
+        );
+        if (this._selectedEvent?.id === event.id) {
+          await this._attachClipPlayer(resolved.url, resolved.mimeType);
+        }
       }
     }
 

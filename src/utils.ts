@@ -435,3 +435,26 @@ export function prependNewerEvents(
   uniqueNewer.sort((a, b) => b.start_time - a.start_time);
   return [...uniqueNewer, ...existing];
 }
+
+/**
+ * Compute padded `[startTime, endTime]` (epoch seconds) for an event clip.
+ * Clamps `preSeconds` / `postSeconds` to `>= 0` and caps `endTime` at `nowSec`
+ * when `nowSec` is past `startTime`.
+ */
+export function computePaddedClipRange(
+  eventStartTime: number,
+  eventEndTime: number | null | undefined,
+  preSeconds: number,
+  postSeconds: number,
+  nowSec: number,
+): { startTime: number; endTime: number } {
+  const pre = Number.isFinite(preSeconds) ? Math.max(0, preSeconds) : 0;
+  const post = Number.isFinite(postSeconds) ? Math.max(0, postSeconds) : 0;
+  const startTime = Math.max(0, eventStartTime - pre);
+  const rawEnd =
+    eventEndTime != null && Number.isFinite(eventEndTime)
+      ? Math.max(eventStartTime, eventEndTime) + post
+      : Math.max(eventStartTime, nowSec);
+  const endTime = nowSec > startTime ? Math.min(rawEnd, nowSec) : rawEnd;
+  return { startTime, endTime: Math.max(startTime, endTime) };
+}

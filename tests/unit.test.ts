@@ -11,6 +11,7 @@ import {
   buildTimelineItems,
   clampPan,
   computeNextNewerWindowEnd,
+  computePaddedClipRange,
   computeRecordingWindowForEvents,
   computeZoomAt,
   findFirstVisibleIndex,
@@ -317,4 +318,27 @@ test('computeRecordingWindowForEvents derives day, span-clamped, and fallback wi
   );
   assert.equal(spanned.before, nowSec);
   assert.equal(spanned.after, nowSec - 7 * 86400);
+});
+
+test('computePaddedClipRange applies pre/post padding and clamps bounds', () => {
+  assert.deepEqual(computePaddedClipRange(1000, 1020, 5, 5, 2000), {
+    startTime: 995,
+    endTime: 1025,
+  });
+
+  // Caps endTime at nowSec for recent events and handles in-progress (null end_time)
+  assert.deepEqual(computePaddedClipRange(1990, 1998, 5, 5, 2000), {
+    startTime: 1985,
+    endTime: 2000,
+  });
+  assert.deepEqual(computePaddedClipRange(1990, null, 5, 5, 2000), {
+    startTime: 1985,
+    endTime: 2000,
+  });
+
+  // Negative/NaN padding clamps to 0
+  assert.deepEqual(computePaddedClipRange(1000, 1010, -3, Number.NaN, 2000), {
+    startTime: 1000,
+    endTime: 1010,
+  });
 });

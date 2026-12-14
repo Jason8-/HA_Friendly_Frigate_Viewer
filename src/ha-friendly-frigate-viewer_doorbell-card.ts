@@ -40,6 +40,7 @@ import {
   findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
+  formatEventSpeed,
   formatShortTime,
   mergeLatestEvents,
   parseDeepLinkParams,
@@ -77,6 +78,8 @@ interface PreparedEventDisplay {
   aiText: string;
   subLabel: string;
   instanceId: string;
+  speedLabel: string | null;
+  speedKey: string;
 }
 
 const CARD_VERSION = typeof __CARD_VERSION__ !== 'undefined' ? __CARD_VERSION__ : 'dev';
@@ -578,6 +581,9 @@ export class FrigateDoorbellCard extends LitElement {
     const aiText = ev.data?.description ?? ev._aiDescription ?? '';
     const subLabel = ev.sub_label ?? '';
     const instanceId = this._instanceId ?? '';
+    const speedVal = ev.data?.average_estimated_speed ?? null;
+    const lengthUnit = this.hass?.config?.unit_system?.length ?? '';
+    const speedKey = `${speedVal ?? ''}|${lengthUnit}`;
     const cached = this._eventDisplayCache.get(ev.id);
     if (
       cached &&
@@ -585,7 +591,8 @@ export class FrigateDoorbellCard extends LitElement {
       cached.endTime === (ev.end_time ?? null) &&
       cached.aiText === aiText &&
       cached.subLabel === subLabel &&
-      cached.instanceId === instanceId
+      cached.instanceId === instanceId &&
+      cached.speedKey === speedKey
     ) {
       return cached;
     }
@@ -601,6 +608,8 @@ export class FrigateDoorbellCard extends LitElement {
       aiText,
       subLabel,
       instanceId,
+      speedLabel: formatEventSpeed(speedVal, lengthUnit),
+      speedKey,
     };
     this._eventDisplayCache.set(ev.id, entry);
     return entry;
@@ -2283,13 +2292,18 @@ export class FrigateDoorbellCard extends LitElement {
             data-event-id=${ev.id}
             @click=${() => void this._selectEvent(ev)}
           >
-            <img
-              class="event-thumb"
-              src=${thumbUrl}
-              alt=${ev.label}
-              loading="lazy"
-              decoding="async"
-            />
+            <div class="event-thumb-wrap">
+              <img
+                class="event-thumb"
+                src=${thumbUrl}
+                alt=${ev.label}
+                loading="lazy"
+                decoding="async"
+              />
+              ${meta.speedLabel
+                ? html`<span class="thumb-speed-pill">${meta.speedLabel}</span>`
+                : null}
+            </div>
             <div class="event-meta">
               <div class="event-title">${ev.label}${meta.subLabel ? ` · ${meta.subLabel}` : ''}</div>
               ${aiText ? html`<div class="event-ai">${aiText}</div>` : null}

@@ -6,6 +6,7 @@ import type { FrigateEvent, FrigateRecordingSegment, HomeAssistant } from '../ty
 import {
   buildTimelineItems,
   formatDayHeader,
+  formatEventSpeed,
   formatHourLabel,
   formatShortTime,
   toLocalIsoDate,
@@ -139,13 +140,37 @@ export class FdcTimelineView extends LitElement {
       font-weight: 600;
     }
 
-    .thumb {
+    .thumb-wrap {
+      position: relative;
       width: 72px;
       height: 54px;
       border-radius: 10px;
-      object-fit: cover;
-      background: #000;
+      overflow: hidden;
       flex-shrink: 0;
+      background: #000;
+    }
+
+    .thumb {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      background: #000;
+    }
+
+    .thumb-speed-pill {
+      position: absolute;
+      left: 3px;
+      bottom: 3px;
+      background: var(--hffv-pill-bg, rgba(20, 22, 26, 0.78));
+      color: #fff;
+      font-size: 9px;
+      font-weight: 600;
+      line-height: 1;
+      padding: 2px 5px;
+      border-radius: 999px;
+      pointer-events: none;
+      white-space: nowrap;
     }
 
     .meta {
@@ -244,6 +269,10 @@ export class FdcTimelineView extends LitElement {
             const thumb = this.instanceId
               ? getEventThumbnailUrl(this.hass, this.instanceId, ev.id)
               : '';
+            const speedLabel = formatEventSpeed(
+              ev.data?.average_estimated_speed,
+              this.hass?.config?.unit_system?.length,
+            );
 
             return html`
               <div
@@ -257,13 +286,16 @@ export class FdcTimelineView extends LitElement {
                 <div class="rail"><div class="rail-dot"></div></div>
                 ${isSelected ? html`<div class="playhead-line"></div>` : null}
                 <div class="event-pill">
-                  <img
-                    class="thumb"
-                    src=${thumb}
-                    alt=${ev.label}
-                    loading="lazy"
-                    decoding="async"
-                  />
+                  <div class="thumb-wrap">
+                    <img
+                      class="thumb"
+                      src=${thumb}
+                      alt=${ev.label}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                    ${speedLabel ? html`<span class="thumb-speed-pill">${speedLabel}</span>` : null}
+                  </div>
                   <div class="meta">
                     <div class="title">${ev.data?.description ?? ev._aiDescription ?? ev.label}</div>
                     <div class="time">${timeStr}</div>

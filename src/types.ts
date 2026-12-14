@@ -4,6 +4,9 @@ export interface HomeAssistant {
   config: {
     time_zone: string;
     language: string;
+    unit_system?: {
+      length?: string;
+    };
   };
   user?: {
     id: string;
@@ -92,6 +95,7 @@ export interface FrigateEvent {
     top_score?: number;
     type?: string;
     attributes?: string[];
+    average_estimated_speed?: number;
   };
   /** Client-side cached AI description when generated via HA AI Task / Conversation */
   _aiDescription?: string;

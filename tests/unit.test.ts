@@ -18,6 +18,7 @@ import {
   findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
+  formatEventSpeed,
   getMinYearMonth,
   mergeLatestEvents,
   parseDeepLinkParams,
@@ -360,4 +361,15 @@ test('parseDeepLinkParams extracts live and event deep-link params cleanly', () 
     eventId: 'abc-123',
   });
   assert.deepEqual(parseDeepLinkParams('?event=%20%20'), { live: false, eventId: null });
+});
+
+test('formatEventSpeed formats positive speeds with HA unit system and omits unavailable speeds', () => {
+  assert.equal(formatEventSpeed(undefined, 'mi'), null);
+  assert.equal(formatEventSpeed(null, 'km'), null);
+  assert.equal(formatEventSpeed(0, 'mi'), null);
+  assert.equal(formatEventSpeed(-4, 'km'), null);
+  assert.equal(formatEventSpeed(Number.NaN, 'mi'), null);
+  assert.equal(formatEventSpeed(24.4, 'mi'), '24 mph');
+  assert.equal(formatEventSpeed(38.6, 'km'), '39 km/h');
+  assert.equal(formatEventSpeed(15), '15 km/h');
 });

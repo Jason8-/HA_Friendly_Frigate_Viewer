@@ -372,13 +372,37 @@ export const cardStyles = css`
     filter: none;
   }
 
-  .event-thumb {
+  .event-thumb-wrap {
+    position: relative;
     width: 84px;
     height: 64px;
     border-radius: 12px;
-    object-fit: cover;
-    background: #000;
+    overflow: hidden;
     flex-shrink: 0;
+    background: #000;
+  }
+
+  .event-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    background: #000;
+  }
+
+  .thumb-speed-pill {
+    position: absolute;
+    left: 4px;
+    bottom: 4px;
+    background: var(--hffv-pill-bg);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 999px;
+    pointer-events: none;
+    white-space: nowrap;
   }
 
   .event-meta {

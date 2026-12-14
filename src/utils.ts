@@ -473,3 +473,18 @@ export function parseDeepLinkParams(search: string): {
     eventId: rawEvent.length > 0 ? rawEvent : null,
   };
 }
+
+/**
+ * Format Frigate's `average_estimated_speed` as a compact pill label (`24 mph` / `38 km/h`),
+ * returning `null` when speed is absent or `<= 0`.
+ */
+export function formatEventSpeed(
+  speed: number | null | undefined,
+  lengthUnit?: string,
+): string | null {
+  if (typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0) {
+    return null;
+  }
+  const unit = lengthUnit === 'mi' ? 'mph' : 'km/h';
+  return `${Math.round(speed)} ${unit}`;
+}

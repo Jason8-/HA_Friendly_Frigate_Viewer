@@ -32,6 +32,7 @@ import type {
   TimelineViewMode,
 } from './types';
 import {
+  buildEventDownloadApiPath,
   clampPan,
   computeNextNewerWindowEnd,
   computePaddedClipRange,
@@ -2185,7 +2186,16 @@ export class FrigateDoorbellCard extends LitElement {
     let filename = '';
 
     if (targetEvent) {
-      apiPath = `/api/frigate/${encodeURIComponent(this._instanceId)}/notifications/${encodeURIComponent(targetEvent.id)}/clip.mp4`;
+      const preSeconds = Math.max(0, Number(this._config.clip_pre_seconds ?? 5) || 0);
+      const postSeconds = Math.max(0, Number(this._config.clip_post_seconds ?? 5) || 0);
+      apiPath = buildEventDownloadApiPath(
+        this._instanceId,
+        cameraName,
+        targetEvent,
+        preSeconds,
+        postSeconds,
+        Math.floor(Date.now() / 1000),
+      );
       const stamp = new Date(targetEvent.start_time * 1000)
         .toISOString()
         .replace(/[:.]/g, '-')

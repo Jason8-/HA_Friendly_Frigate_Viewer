@@ -9,6 +9,7 @@ import {
 } from '../src/frigate-api.ts';
 import type { FrigateEvent, FrigateRecordingSegment } from '../src/types.ts';
 import {
+  buildEventDownloadApiPath,
   buildTimelineItems,
   clampPan,
   computeNextNewerWindowEnd,
@@ -417,4 +418,20 @@ test('resolveClipDisplayDuration preserves expected padded duration while HLS bu
   assert.equal(resolveClipDisplayDuration(14.2, 12), 14.2);
   assert.equal(resolveClipDisplayDuration(8.5, 0), 8.5);
   assert.equal(resolveClipDisplayDuration(Number.NaN, Number.NaN), 0);
+});
+
+test('buildEventDownloadApiPath uses padded recording range when pre/post-roll is configured', () => {
+  const ev = makeEvent('ev-1', 1000);
+  assert.equal(
+    buildEventDownloadApiPath('frigate', 'doorbell', ev, 5, 5, 2000),
+    '/api/frigate/frigate/recording/front_door/start/995/end/1020?download=true',
+  );
+  assert.equal(
+    buildEventDownloadApiPath('frigate', 'doorbell', ev, 0, 10, 2000),
+    '/api/frigate/frigate/recording/front_door/start/1000/end/1025?download=true',
+  );
+  assert.equal(
+    buildEventDownloadApiPath('frigate', 'doorbell', ev, 0, 0, 2000),
+    '/api/frigate/frigate/notifications/ev-1/clip.mp4',
+  );
 });

@@ -537,3 +537,32 @@ export function resolveClipDisplayDuration(
   const safeExpected = Number.isFinite(expectedDuration) && expectedDuration > 0 ? expectedDuration : 0;
   return safeExpected > 0 ? Math.max(safeExpected, safeVideo) : safeVideo;
 }
+
+/**
+ * Build the Home Assistant Frigate proxy path for downloading an event clip,
+ * using the padded `/recording/.../start/.../end/...?download=true` endpoint when
+ * `preSeconds > 0 || postSeconds > 0` so pre/post-roll is included.
+ */
+export function buildEventDownloadApiPath(
+  instanceId: string,
+  cameraName: string,
+  event: Pick<FrigateEvent, 'id' | 'camera' | 'start_time' | 'end_time'>,
+  preSeconds: number,
+  postSeconds: number,
+  nowSec: number,
+): string {
+  const pre = Number.isFinite(preSeconds) ? Math.max(0, preSeconds) : 0;
+  const post = Number.isFinite(postSeconds) ? Math.max(0, postSeconds) : 0;
+  if (pre > 0 || post > 0) {
+    const { startTime, endTime } = computePaddedClipRange(
+      event.start_time,
+      event.end_time,
+      pre,
+      post,
+      nowSec,
+    );
+    const cam = event.camera || cameraName;
+    return `/api/frigate/${encodeURIComponent(instanceId)}/recording/${encodeURIComponent(cam)}/start/${Math.floor(startTime)}/end/${Math.floor(endTime)}?download=true`;
+  }
+  return `/api/frigate/${encodeURIComponent(instanceId)}/notifications/${encodeURIComponent(event.id)}/clip.mp4`;
+}

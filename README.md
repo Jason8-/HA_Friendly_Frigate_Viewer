@@ -17,7 +17,7 @@ A **100% independent, Google Home / Nest-style** Lovelace custom card for Home A
 - **Event Actions**: Retain/star important clips in Frigate (`frigate/event/retain`), download MP4 clips, or regenerate AI descriptions (when using Home Assistant AI providers).
 - **Pre-populated Generative AI Descriptions (Optional)**: Displays Frigate's built-in GenAI description if present, or optionally sends missing events to Home Assistant's native **AI Task** or **Conversation Agent** in the background.
 - **Visual Setup Wizard**: Zero YAML or hardcoded keys required—configure camera, player, talk mode, doorbell sensor, and AI provider from the Home Assistant UI.
-- **Doorbell Notification Blueprint**: Includes [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) to send high-priority live-preview notifications to phones when a `binary_sensor` or `event` doorbell entity triggers, deep-linking straight into `?live=1`.
+- **Companion Notification & Casting Blueprints**: Companion Home Assistant blueprints in [HA-Friendly-Frigate-Notifications](https://github.com/Jason8-/HA-Friendly-Frigate-Notifications) for doorbell calls, AI detection alerts (deep-linking to `?live=1` or `?event=<id>`), and live smart-display casting.
 
 ---
 
@@ -40,16 +40,35 @@ Note: For a full-screen, screen-adaptive view, create a new Lovelace view as a "
 
 ---
 
-## Doorbell Phone Notifications (Blueprint)
-Click the button below to import [`blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml`](blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml) directly into Home Assistant:
+## Companion Blueprints (Notifications & Smart Display Casting)
+Companion Home Assistant automation blueprints are maintained in **[HA-Friendly-Frigate-Notifications](https://github.com/Jason8-/HA-Friendly-Frigate-Notifications)**:
 
-[![Open your Home Assistant instance and show the blueprint import dialog with a specific blueprint pre-filled.](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA_Friendly_Frigate_Viewer%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fha-friendly-frigate-viewer_doorbell-call.yaml)
+### 1. Doorbell Call Notification
+High-priority incoming-call style mobile alerts (Android `Friendly Frigate Doorbell Alert` channel & iOS time-sensitive) with live camera preview when a `binary_sensor` or `event` doorbell entity triggers, deep-linking directly into the card's unmuted Live View (`?live=1`).
 
-Or import manually via **Settings → Automations & Scenes → Blueprints → Import Blueprint**:
+[![Import Doorbell Call Blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA-Friendly-Frigate-Notifications%2Fblob%2Fmain%2Fha-friendly-frigate-viewer_doorbell-call.yaml)
+
 ```
-https://github.com/Jason8-/HA_Friendly_Frigate_Viewer/blob/main/blueprints/automation/ha-friendly-frigate-viewer_doorbell-call.yaml
+https://github.com/Jason8-/HA-Friendly-Frigate-Notifications/blob/main/ha-friendly-frigate-viewer_doorbell-call.yaml
 ```
-Select your doorbell `binary_sensor` or `event` entity, Frigate `camera`, phone `notify` targets, optional alert title/message, and the dashboard path containing this card (e.g. `/lovelace/doorbell?live=1`).
+
+### 2. Detection Notification
+Triggers from Frigate Review Items (`frigate/reviews`) to automatically follow Frigate's alert/detection recording rules. Sends instant snapshot alerts (Android `Friendly Frigate Alerts` channel), updates in-place with Frigate's event description, supports optional `ignored_sub_labels` suppression, and deep-links to `?live=1` while active (`View Livestream`) or `?event=<id>` once ended (`View Event Clip`).
+
+[![Import Detection Notification Blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA-Friendly-Frigate-Notifications%2Fblob%2Fmain%2Fha-friendly-frigate_ai-notification.yaml)
+
+```
+https://github.com/Jason8-/HA-Friendly-Frigate-Notifications/blob/main/ha-friendly-frigate_ai-notification.yaml
+```
+
+### 3. Cast Camera to Smart Displays
+Event-driven live casting to Google Cast / Nest Hub displays via `webrtc.dash_cast` or `camera.play_stream`, with zone filtering (`required_zone_sensors`), known sub-label suppression (`sub_label_sensors` + `ignored_sub_labels`), busy-display protection, and optional quiet-hours muting.
+
+[![Import Cast to Smart Displays Blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2FJason8-%2FHA-Friendly-Frigate-Notifications%2Fblob%2Fmain%2Fha-friendly-frigate_cast-to-displays.yaml)
+
+```
+https://github.com/Jason8-/HA-Friendly-Frigate-Notifications/blob/main/ha-friendly-frigate_cast-to-displays.yaml
+```
 
 ---
 

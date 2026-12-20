@@ -435,3 +435,31 @@ test('buildEventDownloadApiPath uses padded recording range when pre/post-roll i
     '/api/frigate/frigate/notifications/ev-1/clip.mp4',
   );
 });
+
+test('formatEventDescription sanitizes fenced bounding-box JSON and repeated lines', () => {
+  const fencedJson =
+    '```json\n[\n  {"box_2d": [161, 98, 999, 703], "label": "Person in dark winter jacket walking away down stairs."}\n]\n```';
+  assert.equal(
+    formatEventDescription(fencedJson, null),
+    'Person in dark winter jacket walking away down stairs.',
+  );
+
+  const truncatedJson =
+    '```json\n[\n  {"box_2d": [10, 20, 30, 40], "label": "White sedan pulling into driveway."}';
+  assert.equal(
+    formatEventDescription(truncatedJson, 'ABC123'),
+    'White sedan pulling into driveway. · Plate: ABC123',
+  );
+
+  const repeated =
+    'Jason walking across the yard towards the porch.\nJason walking across the yard towards the porch.\nJason walking across the yard towards the porch.';
+  assert.equal(
+    formatEventDescription(repeated, null),
+    'Jason walking across the yard towards the porch.',
+  );
+
+  assert.equal(
+    formatEventDescription('Alivia walking away from the house.', null),
+    'Alivia walking away from the house.',
+  );
+});

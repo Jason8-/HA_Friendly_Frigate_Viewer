@@ -512,13 +512,78 @@ export function getEventLicensePlate(
 }
 
 /**
+ * Defensively clean malformed GenAI descriptions (e.g. markdown-fenced bounding-box JSON
+ * or repeated identical lines) while leaving normal plain-text descriptions unchanged.
+ */
+export function sanitizeEventDescription(raw: string | null | undefined): string {
+  let text = (raw ?? '').trim();
+  if (!text) return '';
+
+  // Unwrap markdown code fences (e.g. ```json ... ``` or ``` ... ```)
+  const fenceMatch = text.match(/^```[a-zA-Z0-9_-]*\s*([\s\S]*?)(?:```)?$/);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : text;
+  const looksLikeDetectionJson =
+    fenceMatch !== null ||
+    ((candidate.startsWith('[') || candidate.startsWith('{')) &&
+      /"(?:box_2d|label|description|caption)"\s*:/.test(candidate));
+
+  if (looksLikeDetectionJson) {
+    const extracted: string[] = [];
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          const val = rec.label ?? rec.description ?? rec.caption;
+          if (typeof val === 'string' && val.trim()) {
+            extracted.push(val.trim());
+          }
+        }
+      }
+    } catch {
+      // Fallback for truncated JSON payloads containing `"label": "..."`
+      const regex = /"(?:label|description|caption)"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(candidate)) !== null) {
+        const val = match[1].replace(/\\"/g, '"').trim();
+        if (val) extracted.push(val);
+      }
+    }
+    if (extracted.length > 0) {
+      text = extracted.join(' ');
+    } else if (fenceMatch) {
+      text = candidate;
+    }
+  }
+
+  // Deduplicate repeated lines (handles LLM repetition loops)
+  if (text.includes('\n')) {
+    const seen = new Set<string>();
+    const uniqueLines: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueLines.push(trimmed);
+      }
+    }
+    text = uniqueLines.join(' ');
+  }
+
+  return text;
+}
+
+/**
  * Combine an event description/title with a recognized license plate without duplicating it.
  */
 export function formatEventDescription(
   baseDescription: string | null | undefined,
   licensePlate: string | null,
 ): string {
-  const base = (baseDescription ?? '').trim();
+  const base = sanitizeEventDescription(baseDescription);
   if (!licensePlate) return base;
   if (!base) return `Plate: ${licensePlate}`;
   if (base.toLowerCase().includes(licensePlate.toLowerCase())) return base;

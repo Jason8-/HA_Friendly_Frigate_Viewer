@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  formatFrigateServiceDateTime,
   inferFrigateCameraName,
   orderGo2RtcEndpoints,
   parseWsArray,
@@ -8,6 +9,7 @@ import {
 } from '../src/frigate-api.ts';
 import type { FrigateEvent, FrigateRecordingSegment } from '../src/types.ts';
 import {
+  buildEventDownloadApiPath,
   buildTimelineItems,
   clampPan,
   computeNextNewerWindowEnd,
@@ -17,10 +19,16 @@ import {
   findFirstVisibleIndex,
   formatClipClock,
   formatDayHeader,
+  formatEventDescription,
+  formatEventSpeed,
+  formatEventTitle,
+  getEventLicensePlate,
   getMinYearMonth,
   mergeLatestEvents,
+  parseDeepLinkParams,
   parseEventSubscriptionPayload,
   prependNewerEvents,
+  resolveClipDisplayDuration,
   toLocalIsoDate,
 } from '../src/utils.ts';
 import { sdpAnswerAcceptsAudio } from '../src/webrtc-player.ts';
@@ -239,6 +247,9 @@ test('date and clip clock formatting helpers produce consistent local outputs', 
   assert.equal(formatClipClock(0), '0:00');
   assert.equal(formatClipClock(65), '1:05');
   assert.equal(formatClipClock(Number.NaN), '0:00');
+
+  const dtEpoch = Math.floor(new Date(2026, 11, 13, 20, 5, 9).getTime() / 1000);
+  assert.equal(formatFrigateServiceDateTime(dtEpoch), '2026-12-13 20:05:09');
 });
 
 test('computeNextNewerWindowEnd advances through activeDays and clamps to nowSec', () => {
@@ -341,4 +352,124 @@ test('computePaddedClipRange applies pre/post padding and clamps bounds', () => 
     startTime: 1000,
     endTime: 1010,
   });
+});
+
+test('parseDeepLinkParams extracts live and event deep-link params cleanly', () => {
+  assert.deepEqual(parseDeepLinkParams(''), { live: false, eventId: null });
+  assert.deepEqual(parseDeepLinkParams('?live=1'), { live: true, eventId: null });
+  assert.deepEqual(parseDeepLinkParams('?event=1797211116.55058-y4e3px'), {
+    live: false,
+    eventId: '1797211116.55058-y4e3px',
+  });
+  assert.deepEqual(parseDeepLinkParams('?live=1&event=abc-123'), {
+    live: true,
+    eventId: 'abc-123',
+  });
+  assert.deepEqual(parseDeepLinkParams('?event=%20%20'), { live: false, eventId: null });
+});
+
+test('formatEventSpeed formats positive speeds with HA unit system and omits unavailable speeds', () => {
+  assert.equal(formatEventSpeed(undefined, 'mi'), null);
+  assert.equal(formatEventSpeed(null, 'km'), null);
+  assert.equal(formatEventSpeed(0, 'mi'), null);
+  assert.equal(formatEventSpeed(-4, 'km'), null);
+  assert.equal(formatEventSpeed(Number.NaN, 'mi'), null);
+  assert.equal(formatEventSpeed(24.4, 'mi'), '24 mph');
+  assert.equal(formatEventSpeed(38.6, 'km'), '39 km/h');
+  assert.equal(formatEventSpeed(15), '15 km/h');
+});
+
+test('getEventLicensePlate and formatEventDescription handle LPR plates cleanly', () => {
+  assert.equal(getEventLicensePlate({}), null);
+  assert.equal(getEventLicensePlate({ recognized_license_plate: '  ' }), null);
+  assert.equal(getEventLicensePlate({ recognized_license_plate: 'ABC123' }), 'ABC123');
+  assert.equal(
+    getEventLicensePlate({
+      recognized_license_plate: 'OLD111',
+      data: { recognized_license_plate: 'XYZ789' },
+    }),
+    'XYZ789',
+  );
+
+  assert.equal(formatEventDescription('', null), '');
+  assert.equal(formatEventDescription('', 'XYZ789'), 'Plate: XYZ789');
+  assert.equal(
+    formatEventDescription('White truck driving by.', 'XYZ789'),
+    'White truck driving by. · Plate: XYZ789',
+  );
+  assert.equal(
+    formatEventDescription('White truck with plate xyz789 driving by.', 'XYZ789'),
+    'White truck with plate xyz789 driving by.',
+  );
+
+  const parsedLpr = parseEventSubscriptionPayload({
+    type: 'update',
+    after: {
+      id: 'ev-lpr',
+      camera: 'driveway',
+      data: { recognized_license_plate: 'LPR999' },
+    },
+  });
+  assert.equal(parsedLpr?.recognizedLicensePlate, 'LPR999');
+});
+
+test('resolveClipDisplayDuration preserves expected padded duration while HLS buffers', () => {
+  assert.equal(resolveClipDisplayDuration(0, 12), 12);
+  assert.equal(resolveClipDisplayDuration(2.4, 12), 12);
+  assert.equal(resolveClipDisplayDuration(14.2, 12), 14.2);
+  assert.equal(resolveClipDisplayDuration(8.5, 0), 8.5);
+  assert.equal(resolveClipDisplayDuration(Number.NaN, Number.NaN), 0);
+});
+
+test('buildEventDownloadApiPath uses padded recording range when pre/post-roll is configured', () => {
+  const ev = makeEvent('ev-1', 1000);
+  assert.equal(
+    buildEventDownloadApiPath('frigate', 'doorbell', ev, 5, 5, 2000),
+    '/api/frigate/frigate/recording/front_door/start/995/end/1020?download=true',
+  );
+  assert.equal(
+    buildEventDownloadApiPath('frigate', 'doorbell', ev, 0, 10, 2000),
+    '/api/frigate/frigate/recording/front_door/start/1000/end/1025?download=true',
+  );
+  assert.equal(
+    buildEventDownloadApiPath('frigate', 'doorbell', ev, 0, 0, 2000),
+    '/api/frigate/frigate/notifications/ev-1/clip.mp4',
+  );
+});
+
+test('formatEventDescription sanitizes fenced bounding-box JSON and repeated lines', () => {
+  const fencedJson =
+    '```json\n[\n  {"box_2d": [161, 98, 999, 703], "label": "Person in dark winter jacket walking away down stairs."}\n]\n```';
+  assert.equal(
+    formatEventDescription(fencedJson, null),
+    'Person in dark winter jacket walking away down stairs.',
+  );
+
+  const truncatedJson =
+    '```json\n[\n  {"box_2d": [10, 20, 30, 40], "label": "White sedan pulling into driveway."}';
+  assert.equal(
+    formatEventDescription(truncatedJson, 'ABC123'),
+    'White sedan pulling into driveway. · Plate: ABC123',
+  );
+
+  const repeated =
+    'Jason walking across the yard towards the porch.\nJason walking across the yard towards the porch.\nJason walking across the yard towards the porch.';
+  assert.equal(
+    formatEventDescription(repeated, null),
+    'Jason walking across the yard towards the porch.',
+  );
+
+  assert.equal(
+    formatEventDescription('Alivia walking away from the house.', null),
+    'Alivia walking away from the house.',
+  );
+});
+
+test('formatEventTitle hides parent category when sub-label is present by default', () => {
+  assert.equal(formatEventTitle('cat', 'Frankie'), 'Frankie');
+  assert.equal(formatEventTitle('cat', 'Frankie', true), 'Frankie');
+  assert.equal(formatEventTitle('cat', 'Frankie', false), 'cat · Frankie');
+  assert.equal(formatEventTitle('cat', null, true), 'cat');
+  assert.equal(formatEventTitle('cat', '   ', true), 'cat');
+  assert.equal(formatEventTitle('cat', undefined, false), 'cat');
 });

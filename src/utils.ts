@@ -241,6 +241,7 @@ export interface ParsedEventSubPayload {
   falsePositive?: boolean;
   subLabel?: string | null;
   description?: string;
+  recognizedLicensePlate?: string | null;
 }
 
 /**
@@ -301,6 +302,14 @@ export function parseEventSubscriptionPayload(msg: unknown): ParsedEventSubPaylo
         ? (typeof after.sub_label === 'string' ? after.sub_label : null)
         : undefined,
     description: typeof data?.description === 'string' ? data.description : undefined,
+    recognizedLicensePlate:
+      data && 'recognized_license_plate' in data
+        ? (typeof data.recognized_license_plate === 'string' ? data.recognized_license_plate : null)
+        : after && 'recognized_license_plate' in after
+          ? (typeof after.recognized_license_plate === 'string'
+              ? after.recognized_license_plate
+              : null)
+          : undefined,
   };
 }
 
@@ -457,4 +466,184 @@ export function computePaddedClipRange(
       : Math.max(eventStartTime, nowSec);
   const endTime = nowSec > startTime ? Math.min(rawEnd, nowSec) : rawEnd;
   return { startTime, endTime: Math.max(startTime, endTime) };
+}
+
+/**
+ * Parse `?live=1` and `?event=<id>` deep-link parameters from a URL query string.
+ */
+export function parseDeepLinkParams(search: string): {
+  live: boolean;
+  eventId: string | null;
+} {
+  const params = new URLSearchParams(search);
+  const rawEvent = params.get('event')?.trim() ?? '';
+  return {
+    live: params.get('live') === '1',
+    eventId: rawEvent.length > 0 ? rawEvent : null,
+  };
+}
+
+/**
+ * Format Frigate's `average_estimated_speed` as a compact pill label (`24 mph` / `38 km/h`),
+ * returning `null` when speed is absent or `<= 0`.
+ */
+export function formatEventSpeed(
+  speed: number | null | undefined,
+  lengthUnit?: string,
+): string | null {
+  if (typeof speed !== 'number' || !Number.isFinite(speed) || speed <= 0) {
+    return null;
+  }
+  const unit = lengthUnit === 'mi' ? 'mph' : 'km/h';
+  return `${Math.round(speed)} ${unit}`;
+}
+
+/**
+ * Extract a recognized license plate string from either `event.data.recognized_license_plate`
+ * or top-level `event.recognized_license_plate`, returning `null` when absent or blank.
+ */
+export function getEventLicensePlate(
+  event: Pick<FrigateEvent, 'recognized_license_plate' | 'data'>,
+): string | null {
+  const raw = event.data?.recognized_license_plate ?? event.recognized_license_plate;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Format an event card title from `label` and optional `sub_label`.
+ * When `hideLabelWithSubLabel` is true (default) and a non-empty `sub_label` is present,
+ * only the `sub_label` is displayed (the category remains searchable separately).
+ */
+export function formatEventTitle(
+  label: string,
+  subLabel: string | null | undefined,
+  hideLabelWithSubLabel = true,
+): string {
+  const cleanSub = (subLabel ?? '').trim();
+  if (!cleanSub) return label;
+  if (hideLabelWithSubLabel) return cleanSub;
+  return `${label} · ${cleanSub}`;
+}
+
+/**
+ * Defensively clean malformed GenAI descriptions (e.g. markdown-fenced bounding-box JSON
+ * or repeated identical lines) while leaving normal plain-text descriptions unchanged.
+ */
+export function sanitizeEventDescription(raw: string | null | undefined): string {
+  let text = (raw ?? '').trim();
+  if (!text) return '';
+
+  // Unwrap markdown code fences (e.g. ```json ... ``` or ``` ... ```)
+  const fenceMatch = text.match(/^```[a-zA-Z0-9_-]*\s*([\s\S]*?)(?:```)?$/);
+  const candidate = fenceMatch ? fenceMatch[1].trim() : text;
+  const looksLikeDetectionJson =
+    fenceMatch !== null ||
+    ((candidate.startsWith('[') || candidate.startsWith('{')) &&
+      /"(?:box_2d|label|description|caption)"\s*:/.test(candidate));
+
+  if (looksLikeDetectionJson) {
+    const extracted: string[] = [];
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      const items = Array.isArray(parsed) ? parsed : [parsed];
+      for (const item of items) {
+        if (item && typeof item === 'object') {
+          const rec = item as Record<string, unknown>;
+          const val = rec.label ?? rec.description ?? rec.caption;
+          if (typeof val === 'string' && val.trim()) {
+            extracted.push(val.trim());
+          }
+        }
+      }
+    } catch {
+      // Fallback for truncated JSON payloads containing `"label": "..."`
+      const regex = /"(?:label|description|caption)"\s*:\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(candidate)) !== null) {
+        const val = match[1].replace(/\\"/g, '"').trim();
+        if (val) extracted.push(val);
+      }
+    }
+    if (extracted.length > 0) {
+      text = extracted.join(' ');
+    } else if (fenceMatch) {
+      text = candidate;
+    }
+  }
+
+  // Deduplicate repeated lines (handles LLM repetition loops)
+  if (text.includes('\n')) {
+    const seen = new Set<string>();
+    const uniqueLines: string[] = [];
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        uniqueLines.push(trimmed);
+      }
+    }
+    text = uniqueLines.join(' ');
+  }
+
+  return text;
+}
+
+/**
+ * Combine an event description/title with a recognized license plate without duplicating it.
+ */
+export function formatEventDescription(
+  baseDescription: string | null | undefined,
+  licensePlate: string | null,
+): string {
+  const base = sanitizeEventDescription(baseDescription);
+  if (!licensePlate) return base;
+  if (!base) return `Plate: ${licensePlate}`;
+  if (base.toLowerCase().includes(licensePlate.toLowerCase())) return base;
+  return `${base} · Plate: ${licensePlate}`;
+}
+
+/**
+ * Resolve the clip duration (seconds) for the player scrubber, preferring a known
+ * `expectedDuration` (e.g. padded pre/post-roll range) while HLS segments buffer.
+ */
+export function resolveClipDisplayDuration(
+  videoDuration: number,
+  expectedDuration: number,
+): number {
+  const safeVideo = Number.isFinite(videoDuration) && videoDuration > 0 ? videoDuration : 0;
+  const safeExpected = Number.isFinite(expectedDuration) && expectedDuration > 0 ? expectedDuration : 0;
+  return safeExpected > 0 ? Math.max(safeExpected, safeVideo) : safeVideo;
+}
+
+/**
+ * Build the Home Assistant Frigate proxy path for downloading an event clip,
+ * using the padded `/recording/.../start/.../end/...?download=true` endpoint when
+ * `preSeconds > 0 || postSeconds > 0` so pre/post-roll is included.
+ */
+export function buildEventDownloadApiPath(
+  instanceId: string,
+  cameraName: string,
+  event: Pick<FrigateEvent, 'id' | 'camera' | 'start_time' | 'end_time'>,
+  preSeconds: number,
+  postSeconds: number,
+  nowSec: number,
+): string {
+  const pre = Number.isFinite(preSeconds) ? Math.max(0, preSeconds) : 0;
+  const post = Number.isFinite(postSeconds) ? Math.max(0, postSeconds) : 0;
+  if (pre > 0 || post > 0) {
+    const { startTime, endTime } = computePaddedClipRange(
+      event.start_time,
+      event.end_time,
+      pre,
+      post,
+      nowSec,
+    );
+    const cam = event.camera || cameraName;
+    return `/api/frigate/${encodeURIComponent(instanceId)}/recording/${encodeURIComponent(cam)}/start/${Math.floor(startTime)}/end/${Math.floor(endTime)}?download=true`;
+  }
+  return `/api/frigate/${encodeURIComponent(instanceId)}/notifications/${encodeURIComponent(event.id)}/clip.mp4`;
 }

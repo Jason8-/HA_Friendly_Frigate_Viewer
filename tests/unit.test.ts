@@ -21,6 +21,7 @@ import {
   formatDayHeader,
   formatEventDescription,
   formatEventSpeed,
+  formatEventTitle,
   getEventLicensePlate,
   getMinYearMonth,
   mergeLatestEvents,
@@ -462,4 +463,13 @@ test('formatEventDescription sanitizes fenced bounding-box JSON and repeated lin
     formatEventDescription('Alivia walking away from the house.', null),
     'Alivia walking away from the house.',
   );
+});
+
+test('formatEventTitle hides parent category when sub-label is present by default', () => {
+  assert.equal(formatEventTitle('cat', 'Frankie'), 'Frankie');
+  assert.equal(formatEventTitle('cat', 'Frankie', true), 'Frankie');
+  assert.equal(formatEventTitle('cat', 'Frankie', false), 'cat · Frankie');
+  assert.equal(formatEventTitle('cat', null, true), 'cat');
+  assert.equal(formatEventTitle('cat', '   ', true), 'cat');
+  assert.equal(formatEventTitle('cat', undefined, false), 'cat');
 });

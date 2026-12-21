@@ -65,6 +65,7 @@ export interface FrigateDoorbellCardConfig {
   talk_mode?: TalkMode;
   default_muted?: boolean;
   default_view?: TimelineViewMode;
+  hide_label_with_sub_label?: boolean;
   ai_provider?: AiProvider;
   ai_entity?: string;
   ai_prompt?: string;

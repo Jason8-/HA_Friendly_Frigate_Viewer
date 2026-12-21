@@ -512,6 +512,22 @@ export function getEventLicensePlate(
 }
 
 /**
+ * Format an event card title from `label` and optional `sub_label`.
+ * When `hideLabelWithSubLabel` is true (default) and a non-empty `sub_label` is present,
+ * only the `sub_label` is displayed (the category remains searchable separately).
+ */
+export function formatEventTitle(
+  label: string,
+  subLabel: string | null | undefined,
+  hideLabelWithSubLabel = true,
+): string {
+  const cleanSub = (subLabel ?? '').trim();
+  if (!cleanSub) return label;
+  if (hideLabelWithSubLabel) return cleanSub;
+  return `${label} · ${cleanSub}`;
+}
+
+/**
  * Defensively clean malformed GenAI descriptions (e.g. markdown-fenced bounding-box JSON
  * or repeated identical lines) while leaving normal plain-text descriptions unchanged.
  */

@@ -43,6 +43,7 @@ import {
   formatDayHeader,
   formatEventDescription,
   formatEventSpeed,
+  formatEventTitle,
   formatShortTime,
   getEventLicensePlate,
   mergeLatestEvents,
@@ -271,6 +272,7 @@ export class FrigateDoorbellCard extends LitElement {
       talk_mode: 'toggle',
       default_muted: true,
       default_view: 'list',
+      hide_label_with_sub_label: true,
       ai_provider: 'none',
       ai_prepopulate_limit: 10,
       clip_idle_return_seconds: 30,
@@ -292,6 +294,7 @@ export class FrigateDoorbellCard extends LitElement {
       talk_mode: 'toggle',
       default_muted: true,
       default_view: 'list',
+      hide_label_with_sub_label: true,
       ai_provider: 'none',
       ai_prepopulate_limit: 10,
       max_events: 50,
@@ -2348,7 +2351,7 @@ export class FrigateDoorbellCard extends LitElement {
                 : null}
             </div>
             <div class="event-meta">
-              <div class="event-title">${ev.label}${meta.subLabel ? ` · ${meta.subLabel}` : ''}</div>
+              <div class="event-title">${formatEventTitle(ev.label, meta.subLabel, this._config?.hide_label_with_sub_label ?? true)}</div>
               ${aiText ? html`<div class="event-ai">${aiText}</div>` : null}
               <div class="event-sub">${timeStr} · ${meta.durationLabel}</div>
             </div>

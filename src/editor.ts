@@ -127,6 +127,10 @@ export class FrigateDoorbellCardEditor extends LitElement {
         },
       },
       {
+        name: 'hide_label_with_sub_label',
+        selector: { boolean: {} },
+      },
+      {
         name: 'ai_provider',
         selector: {
           select: {
@@ -185,6 +189,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
       clip_pre_seconds: 'Event Clip Pre-Roll (Seconds Before Event, Default 5)',
       clip_post_seconds: 'Event Clip Post-Roll (Seconds After Event, Default 5)',
       default_view: 'Default History View',
+      hide_label_with_sub_label: 'Hide Category When Sub-Label Is Present (Default On)',
       ai_provider: 'Generative AI Descriptions',
       ai_entity: 'Home Assistant AI / Conversation Entity',
       ai_prepopulate_limit: 'Pre-populate AI Descriptions (Recent Events)',
@@ -196,6 +201,11 @@ export class FrigateDoorbellCardEditor extends LitElement {
   render() {
     if (!this.hass || !this._config) return null;
 
+    const editorData: FrigateDoorbellCardConfig = {
+      ...this._config,
+      hide_label_with_sub_label: this._config.hide_label_with_sub_label ?? true,
+    };
+
     return html`
       <div class="editor-container">
         <div class="hint">
@@ -205,7 +215,7 @@ export class FrigateDoorbellCardEditor extends LitElement {
         </div>
         <ha-form
           .hass=${this.hass}
-          .data=${this._config}
+          .data=${editorData}
           .schema=${this._getSchema()}
           .computeLabel=${this._computeLabel}
           @value-changed=${this._valueChanged}

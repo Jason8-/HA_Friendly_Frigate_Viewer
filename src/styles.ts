@@ -372,13 +372,37 @@ export const cardStyles = css`
     filter: none;
   }
 
-  .event-thumb {
+  .event-thumb-wrap {
+    position: relative;
     width: 84px;
     height: 64px;
     border-radius: 12px;
-    object-fit: cover;
-    background: #000;
+    overflow: hidden;
     flex-shrink: 0;
+    background: #000;
+  }
+
+  .event-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    background: #000;
+  }
+
+  .thumb-speed-pill {
+    position: absolute;
+    left: 4px;
+    bottom: 4px;
+    background: var(--hffv-pill-bg);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    padding: 3px 6px;
+    border-radius: 999px;
+    pointer-events: none;
+    white-space: nowrap;
   }
 
   .event-meta {
@@ -498,12 +522,32 @@ export const cardStyles = css`
   }
 
   .banner-error {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
     background: rgba(234, 67, 53, 0.18);
     background: color-mix(in srgb, var(--hffv-danger) 18%, transparent);
     color: var(--hffv-danger);
     padding: 8px 14px;
     font-size: 12px;
     text-align: center;
+  }
+
+  .banner-retry-btn {
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .banner-retry-btn:hover {
+    background: rgba(234, 67, 53, 0.18);
   }
 
   /* Mobile search collapse & Desktop split layout (driven by ResizeObserver .wide class) */

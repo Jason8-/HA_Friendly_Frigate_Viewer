@@ -215,6 +215,30 @@ export async function fetchFrigateEvents(
   return parseWsArray<FrigateEvent>(result);
 }
 
+/**
+ * Fetch a single Frigate event by ID via Home Assistant's authenticated Frigate proxy.
+ */
+export async function fetchFrigateEventById(
+  hass: HomeAssistant,
+  instanceId: string,
+  eventId: string,
+): Promise<FrigateEvent | null> {
+  try {
+    const accessToken = hass?.auth?.data?.access_token;
+    const url = hass.hassUrl(
+      `/api/frigate/${encodeURIComponent(instanceId)}/events/${encodeURIComponent(eventId)}`,
+    );
+    const resp = await fetch(url, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as FrigateEvent | null;
+    return data && typeof data.id === 'string' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
 const SUMMARY_CACHE_TTL_MS = 60_000;
 const summaryCache = new Map<
   string,
@@ -300,20 +324,72 @@ export async function subscribeFrigateEvents(
 }
 
 /**
- * Toggle retain/star flag on a Frigate event.
+ * Toggle retain/favorite flag on a Frigate event so it is excluded from regular cleanup.
+ * Prefers the `frigate.favorite_event` HA service and falls back to the `frigate/event/retain` WS command.
  */
 export async function retainFrigateEvent(
   hass: HomeAssistant,
   instanceId: string,
   eventId: string,
   retain: boolean,
+  cameraEntity?: string,
 ): Promise<void> {
+  if (cameraEntity) {
+    try {
+      await hass.callService(
+        'frigate',
+        'favorite_event',
+        { event_id: eventId, favorite: retain },
+        { entity_id: cameraEntity },
+      );
+      return;
+    } catch {
+      // Fall back to WS command if favorite_event service is unavailable
+    }
+  }
   await hass.callWS({
     type: 'frigate/event/retain',
     instance_id: instanceId,
     event_id: eventId,
     retain,
   });
+}
+
+/**
+ * Format an epoch timestamp (seconds) as local `YYYY-MM-DD HH:MM:SS` for Frigate HA services.
+ */
+export function formatFrigateServiceDateTime(epochSec: number): string {
+  const d = new Date(epochSec * 1000);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
+}
+
+/**
+ * Export a recorded clip range to Frigate's Exports via `frigate.export_recording`.
+ */
+export async function exportFrigateRecording(
+  hass: HomeAssistant,
+  cameraEntity: string,
+  startTimeSec: number,
+  endTimeSec: number,
+  name?: string,
+): Promise<void> {
+  await hass.callService(
+    'frigate',
+    'export_recording',
+    {
+      playback_factor: 'realtime',
+      start_time: formatFrigateServiceDateTime(startTimeSec),
+      end_time: formatFrigateServiceDateTime(endTimeSec),
+      ...(name ? { name } : {}),
+    },
+    { entity_id: cameraEntity },
+  );
 }
 
 /**
@@ -428,9 +504,12 @@ export async function describeEventWithAi(
   }
 
   const zonesText = event.zones?.length ? ` in zone(s): ${event.zones.join(', ')}` : '';
+  const plate =
+    (event.data?.recognized_license_plate ?? event.recognized_license_plate)?.trim() || '';
+  const plateText = plate ? `, license plate: ${plate}` : '';
   const prompt =
     customPrompt?.trim() ||
-    `Summarize this security camera detection concisely in one sentence. Object: ${event.label}${event.sub_label ? ` (${event.sub_label})` : ''}${zonesText}.`;
+    `Summarize this security camera detection concisely in one sentence. Object: ${event.label}${event.sub_label ? ` (${event.sub_label})` : ''}${plateText}${zonesText}.`;
 
   try {
     if (provider === 'ha_ai_task') {

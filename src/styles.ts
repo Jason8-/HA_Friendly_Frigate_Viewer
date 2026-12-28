@@ -522,12 +522,32 @@ export const cardStyles = css`
   }
 
   .banner-error {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
     background: rgba(234, 67, 53, 0.18);
     background: color-mix(in srgb, var(--hffv-danger) 18%, transparent);
     color: var(--hffv-danger);
     padding: 8px 14px;
     font-size: 12px;
     text-align: center;
+  }
+
+  .banner-retry-btn {
+    border: 1px solid currentColor;
+    background: transparent;
+    color: inherit;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .banner-retry-btn:hover {
+    background: rgba(234, 67, 53, 0.18);
   }
 
   /* Mobile search collapse & Desktop split layout (driven by ResizeObserver .wide class) */

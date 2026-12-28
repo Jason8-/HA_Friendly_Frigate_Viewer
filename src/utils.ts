@@ -647,3 +647,14 @@ export function buildEventDownloadApiPath(
   }
   return `/api/frigate/${encodeURIComponent(instanceId)}/notifications/${encodeURIComponent(event.id)}/clip.mp4`;
 }
+
+const RETRY_BACKOFF_STEPS_MS = [2000, 5000, 10000, 20000, 30000] as const;
+
+/**
+ * Compute capped exponential backoff delay (ms) for retrying failed Frigate requests.
+ * Steps: `2s → 5s → 10s → 20s → 30s` (cap).
+ */
+export function computeRetryDelayMs(attempt: number): number {
+  const safeIdx = Number.isFinite(attempt) ? Math.max(0, Math.floor(attempt)) : 0;
+  return RETRY_BACKOFF_STEPS_MS[Math.min(safeIdx, RETRY_BACKOFF_STEPS_MS.length - 1)];
+}

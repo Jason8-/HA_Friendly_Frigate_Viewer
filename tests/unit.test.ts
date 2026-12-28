@@ -15,6 +15,7 @@ import {
   computeNextNewerWindowEnd,
   computePaddedClipRange,
   computeRecordingWindowForEvents,
+  computeRetryDelayMs,
   computeZoomAt,
   findFirstVisibleIndex,
   formatClipClock,
@@ -472,4 +473,15 @@ test('formatEventTitle hides parent category when sub-label is present by defaul
   assert.equal(formatEventTitle('cat', null, true), 'cat');
   assert.equal(formatEventTitle('cat', '   ', true), 'cat');
   assert.equal(formatEventTitle('cat', undefined, false), 'cat');
+});
+
+test('computeRetryDelayMs applies capped exponential backoff', () => {
+  assert.equal(computeRetryDelayMs(0), 2000);
+  assert.equal(computeRetryDelayMs(1), 5000);
+  assert.equal(computeRetryDelayMs(2), 10000);
+  assert.equal(computeRetryDelayMs(3), 20000);
+  assert.equal(computeRetryDelayMs(4), 30000);
+  assert.equal(computeRetryDelayMs(99), 30000);
+  assert.equal(computeRetryDelayMs(-1), 2000);
+  assert.equal(computeRetryDelayMs(Number.NaN), 2000);
 });

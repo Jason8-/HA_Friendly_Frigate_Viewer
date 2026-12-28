@@ -37,6 +37,7 @@ import {
   computeNextNewerWindowEnd,
   computePaddedClipRange,
   computeRecordingWindowForEvents,
+  computeRetryDelayMs,
   computeZoomAt,
   findFirstVisibleIndex,
   formatClipClock,
@@ -61,7 +62,6 @@ const WIDE_LAYOUT_BREAKPOINT_PX = 720;
 const DEFAULT_NON_FILL_HEIGHT = '680px';
 const SUBSCRIPTION_DEBOUNCE_MS = 1500;
 const ERROR_DISPLAY_DELAY_MS = 10000;
-const ERROR_RETRY_DELAY_MS = 2000;
 const LOCAL_EVENTS_CACHE_LIMIT = 30;
 const INFINITE_SCROLL_THRESHOLD_PX = 140;
 const WEBRTC_FALLBACK_TIMEOUT_MS = 4000;
@@ -171,6 +171,9 @@ export class FrigateDoorbellCard extends LitElement {
   private _clipLoadSeq = 0;
   private _lastGo2RtcInspectAt = 0;
   private _lastHandledDeepLinkEventId: string | null = null;
+  private _eventRetryAttempt = 0;
+  private _needsRetryOnVisible = false;
+  private _subscribingEvents = false;
 
   private _errorTimer: number | null = null;
   private _retryTimer: number | null = null;
@@ -210,19 +213,37 @@ export class FrigateDoorbellCard extends LitElement {
   };
 
   private _onForegrounded = () => {
-    if (!this._backgrounded) return;
+    const wasBackgrounded = this._backgrounded;
     if (document.visibilityState !== 'visible' || !this.isConnected) return;
     if (this.clientWidth === 0 && this.clientHeight === 0) return;
     this._backgrounded = false;
+    if (!wasBackgrounded) {
+      if (this._needsRetryOnVisible || this._error !== null) {
+        void this._retryRecoverEvents();
+      }
+      return;
+    }
     if (this._initialized && this._instanceId) {
-      if (!this._hasNewerEvents) {
+      if (this._needsRetryOnVisible || this._error !== null) {
+        void this._retryRecoverEvents();
+      } else if (!this._hasNewerEvents) {
         void this._mergeLatestEvents();
       } else {
         void this._loadSummary();
       }
+      void this._ensureEventSubscription();
       if (this._selectedEvent === null && this._selectedRecording === null) {
         void this._ensureLiveStream();
       }
+    } else if (this._initialized) {
+      void this._bootstrap();
+    }
+  };
+
+  private _onOnline = () => {
+    if (!this.isConnected || document.visibilityState !== 'visible') return;
+    if (this._needsRetryOnVisible || this._error !== null || !this._instanceId) {
+      void this._retryRecoverEvents();
     }
   };
 
@@ -470,6 +491,7 @@ export class FrigateDoorbellCard extends LitElement {
     super.connectedCallback();
     document.addEventListener('visibilitychange', this._onVisibilityChange);
     window.addEventListener('pagehide', this._onBackgrounded);
+    window.addEventListener('online', this._onOnline);
     document.addEventListener('fullscreenchange', this._onFullscreenChange);
     this._isWide = this.clientWidth >= WIDE_LAYOUT_BREAKPOINT_PX;
     if (typeof ResizeObserver !== 'undefined') {
@@ -511,6 +533,7 @@ export class FrigateDoorbellCard extends LitElement {
     super.disconnectedCallback();
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
     window.removeEventListener('pagehide', this._onBackgrounded);
+    window.removeEventListener('online', this._onOnline);
     document.removeEventListener('fullscreenchange', this._onFullscreenChange);
     if (this._resizeObserver) {
       this._resizeObserver.disconnect();
@@ -752,13 +775,80 @@ export class FrigateDoorbellCard extends LitElement {
       await Promise.all([this._loadEvents(), this._loadSummary(), this._ensureLiveStream()]);
     }
 
+    await this._ensureEventSubscription();
+  }
+
+  private async _ensureEventSubscription(): Promise<void> {
+    if (!this._instanceId || this._unsubEvents || this._subscribingEvents || !this.isConnected) {
+      return;
+    }
+    this._subscribingEvents = true;
     try {
-      this._unsubEvents = await subscribeFrigateEvents(this.hass, instanceId, (msg) => {
+      const unsub = await subscribeFrigateEvents(this.hass, this._instanceId, (msg) => {
         this._handleSubscriptionMessage(msg);
       });
+      if (!this.isConnected) {
+        void unsub();
+      } else {
+        this._unsubEvents = unsub;
+      }
     } catch {
-      // Real-time subscription is optional
+      // Real-time subscription is optional; retried automatically after recovery
+    } finally {
+      this._subscribingEvents = false;
     }
+  }
+
+  private _scheduleEventsRetry(preservePagination: boolean): void {
+    if (this._retryTimer !== null || !this.isConnected) return;
+    if (document.visibilityState !== 'visible') {
+      this._needsRetryOnVisible = true;
+      return;
+    }
+    const delayMs = computeRetryDelayMs(this._eventRetryAttempt);
+    this._eventRetryAttempt += 1;
+    this._retryTimer = window.setTimeout(() => {
+      this._retryTimer = null;
+      if (!this.isConnected) return;
+      if (document.visibilityState !== 'visible') {
+        this._needsRetryOnVisible = true;
+        return;
+      }
+      void this._loadEvents(preservePagination);
+    }, delayMs);
+  }
+
+  private async _retryRecoverEvents(): Promise<void> {
+    if (this._retryTimer !== null) {
+      window.clearTimeout(this._retryTimer);
+      this._retryTimer = null;
+    }
+    this._needsRetryOnVisible = false;
+    this._eventRetryAttempt = 0;
+
+    if (!this._config.frigate_instance_id) {
+      const freshInstance = await discoverFrigateInstanceId(this.hass, this._config.camera_entity);
+      if (freshInstance && freshInstance !== this._instanceId) {
+        this._instanceId = freshInstance;
+        try {
+          localStorage.setItem(`hffv_instance_${this._config.camera_entity}`, freshInstance);
+        } catch {
+          // Ignore storage errors
+        }
+        if (this._unsubEvents) {
+          void this._unsubEvents();
+          this._unsubEvents = null;
+        }
+      }
+    }
+
+    if (!this._instanceId) {
+      await this._bootstrap();
+      return;
+    }
+
+    await Promise.all([this._loadEvents(false), this._loadSummary(true)]);
+    void this._ensureEventSubscription();
   }
 
   private _handleSubscriptionMessage(msg: unknown): void {
@@ -943,8 +1033,15 @@ export class FrigateDoorbellCard extends LitElement {
         }
       }
       this._initialLoading = false;
+      this._eventRetryAttempt = 0;
+      this._needsRetryOnVisible = false;
+      if (this._retryTimer !== null) {
+        window.clearTimeout(this._retryTimer);
+        this._retryTimer = null;
+      }
       this._clearError();
       this._persistEventsCache();
+      void this._ensureEventSubscription();
       void this._prepopulateAiDescriptions();
       void this._loadRecordingsForLoadedRange();
     } catch (err) {
@@ -953,14 +1050,19 @@ export class FrigateDoorbellCard extends LitElement {
         (err as { message?: string })?.message ??
         (typeof err === 'string' ? err : JSON.stringify(err));
       this._scheduleError(`Failed to load Frigate events: ${msg}`, ERROR_DISPLAY_DELAY_MS);
-      if (this._retryTimer === null && this.isConnected) {
-        this._retryTimer = window.setTimeout(() => {
-          this._retryTimer = null;
-          if (this.isConnected && document.visibilityState === 'visible') {
-            void this._loadEvents(preservePagination);
+      if (this._eventRetryAttempt >= 2 && !this._config.frigate_instance_id) {
+        void discoverFrigateInstanceId(this.hass, this._config.camera_entity).then((fresh) => {
+          if (fresh && fresh !== this._instanceId) {
+            this._instanceId = fresh;
+            try {
+              localStorage.setItem(`hffv_instance_${this._config.camera_entity}`, fresh);
+            } catch {
+              // Ignore storage errors
+            }
           }
-        }, ERROR_RETRY_DELAY_MS);
+        });
       }
+      this._scheduleEventsRetry(preservePagination);
     }
   }
 
@@ -2597,7 +2699,19 @@ export class FrigateDoorbellCard extends LitElement {
         </div>
 
         <div class="history-pane">
-          ${this._error ? html`<div class="banner-error">${this._error}</div>` : null}
+          ${this._error
+            ? html`
+                <div class="banner-error">
+                  <span>${this._error}</span>
+                  <button
+                    class="banner-retry-btn"
+                    @click=${() => void this._retryRecoverEvents()}
+                  >
+                    Retry
+                  </button>
+                </div>
+              `
+            : null}
 
           <div class="toolbar">
             <button class="date-btn" @click=${() => (this._calendarOpen = true)}>
